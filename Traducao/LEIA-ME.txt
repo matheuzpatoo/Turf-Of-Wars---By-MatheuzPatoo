@@ -1,0 +1,10 @@
+TurfWars PT-BR - By MatheuzPatoo 1.0.0
+Complemento de tradução para a versão original do TurfWars 1.4.4 IL2CPP.
+
+1. Instale o TurfWars original da Wood Studios e suas dependências.
+2. Com o jogo fechado, copie MatheuzPatoo.TurfWars.Traducao.dll para Mods, ao lado da FortifyYourBase.TurfWars.dll original.
+3. Se você usava nosso pacote que substituía a DLL base, restaure a original da Wood Studios.
+4. Para testar a tradução separadamente, deixe MatheuzPatoo.TurfWars.Batalhas.dll fora de Mods.
+5. O padrão é PT-BR. Com o Mod Settings instalado, use Mods > TurfWars PT-BR > Idioma / Language para selecionar English.
+
+O ZIP não contém a DLL da Wood Studios. O complemento traduz o texto em memória, sem alterar o arquivo original.
