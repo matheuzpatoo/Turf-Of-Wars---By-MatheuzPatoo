@@ -58,3 +58,6 @@ Abra **Cheats** no celular do jogo.
 1. Use Schedule I IL2CPP com MelonLoader 0.7.3, S1API 3.2.3 (fork do Bars) e o pacote original do Turf Wars 1.4.4.
 2. Com o jogo fechado, guarde uma cópia da DLL original.
 3. Copie [`FortifyYourBase.TurfWars.dll`](Mods/FortifyYourBase.TurfWars.dll) deste repositório para a pasta `Mods` do jogo e aceite a substituição.
+## Versão de teste 0.0.18
+
+Esta branch parte da versão 0.0.9. O complemento adiciona fuga rápida, reação quando o jogador insiste em seguir os NPCs, retomada de alvo e recarga no combate, perseguição policial após o fim da disputa e indicador no mapa enquanto houver sobreviventes em retirada. A vida dos NPCs do complemento volta ao normal na limpeza. A criação de armas no chão foi removida nesta versão.
