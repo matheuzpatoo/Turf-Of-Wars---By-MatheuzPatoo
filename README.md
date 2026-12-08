@@ -72,4 +72,8 @@ Defensores e atacantes procuram seus rivais dentro de 42 m do centro do confront
 
 ### Teste 0.0.21
 
-Os participantes perseguem a posição atual dos rivais dentro da área do confronto. As rotas que atravessam interiores ou trechos cobertos são rejeitadas. Um participante que entrar numa loja é devolvido ao último ponto externo registrado. Após um período sem dano, os NPCs recalculam a aproximação.
+Os NPCs procuram a posição dos rivais por caminhos externos e são redirecionados se entrarem em áreas cobertas.
+
+### Teste 0.0.22
+
+O teste procura pontos externos conectados e exibe o total de atacantes e defensores. Rotas bloqueadas disparam uma corrida de desvio. O mapa continua piscando durante a retirada dos sobreviventes, e os corpos são recolhidos por distância ou pelo comando **Encerrar teste**.

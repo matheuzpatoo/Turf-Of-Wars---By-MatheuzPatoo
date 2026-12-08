@@ -14,7 +14,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.21", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.22", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -32,7 +32,7 @@ namespace TurfWars
         private static MethodInfo near, recruit, navPoint, covered, attack, standDown, hide, despawn, setOwner, notify, colour, crewName, endFight, nearestPlayer, attackPlayer, attackObject, copsTick, copsRelease, copsEngage, copsReleaseOfficer;
         private static FieldInfo blocks, owner, corner, blockName, phase, activeBlock, own, weapon, markers, copsBusy;
         private static PropertyInfo up, gun, go, native, mapRoot, benziesAround;
-        private static Battle current;
+        private static Battle current, retreat;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
         private static readonly Dictionary<IntPtr, PoliceOfficer> testPolice = new Dictionary<IntPtr, PoliceOfficer>();
         private static float nextAftermath, nextPursuit, nextDistanceCleanup, nextExteriorCheck;
@@ -53,12 +53,14 @@ namespace TurfWars
             internal int LastAmmo = -1;
             internal Battle Encounter;
             internal IntPtr HealthPointer, PoliceTarget;
-            internal Vector3 LastPosition, LastOutside;
+            internal Vector3 LastPosition, LastOutside, BlockedDestination;
+            internal bool NeedsDetour;
+            internal float DetourUntil;
         }
 
         private sealed class Battle
         {
-            internal object Block, Defender, Attacker;
+            internal object Block, Defender, Attacker, Winner;
             internal Vector3 Corner;
             internal float NextCheck, PendingUntil, PreviousHealth = -1f, LastProgress;
             internal readonly Dictionary<IntPtr, PoliceOfficer> Police = new Dictionary<IntPtr, PoliceOfficer>();
@@ -82,6 +84,8 @@ namespace TurfWars
                 Patch(crews, "Hide", nameof(AllowHide));
                 Patch(crews, "Park", nameof(AllowHide));
                 Patch(turf, "Recruit", nameof(AllowRecruit));
+                Patch(fighter, "Show", nameof(AllowFighterHide));
+                Patch(fighter, "Despawn", nameof(AllowDespawn));
                 Patch(map, "Fill", nameof(AfterMap), true);
                 Patch(typeof(CombatBehaviour), "ClearWeapon", nameof(KeepCombatWeapon));
                 Patch(typeof(CombatBehaviour), "SetWeaponRaised", nameof(KeepWeaponRaised));
@@ -102,7 +106,7 @@ namespace TurfWars
             catch (Exception ex)
             {
                 HarmonyInstance.UnpatchSelf();
-                LoggerInstance.Error("Batalhas vis�veis indispon�veis: " + ex.GetBaseException().Message);
+                LoggerInstance.Error("Batalhas visíveis indisponíveis: " + ex.GetBaseException().Message);
             }
         }
 
@@ -147,19 +151,26 @@ namespace TurfWars
             HarmonyInstance.Patch(Method(type, target), prefix: postfix ? null : hook, postfix: postfix ? hook : null);
         }
 
-        private static bool AllowNormalCombat() => current == null || current.Pending;
+        private static bool AllowNormalCombat() => (current == null || current.Pending) && retreat == null;
 
         private static bool AllowStaging() => AllowNormalCombat() && !aftermath.Any(unit => unit.Retreating && IsUp(unit));
         private static bool AllowHide(object __0)
         {
             if (!(__0 is S1API.Entities.NPC candidate)) return true;
-            var target = candidate.gameObject;
-            return !aftermath.Any(unit =>
-            {
-                var actor = go.GetValue(unit.Fighter) as GameObject;
-                return actor != null && target != null && actor == target;
-            });
+            return !ProtectActor(candidate.gameObject);
         }
+
+
+        private static bool AllowFighterHide(object __instance, bool __0) =>
+            __0 || !ProtectActor(go.GetValue(__instance) as GameObject);
+
+        private static bool AllowDespawn(object __instance) =>
+            !ProtectActor(go.GetValue(__instance) as GameObject);
+
+        private static bool ProtectActor(GameObject target) =>
+            target != null && (aftermath.Any(unit => target == go.GetValue(unit.Fighter) as GameObject) ||
+                current != null && current.Attackers.Concat(current.Defenders)
+                    .Any(unit => target == go.GetValue(unit.Fighter) as GameObject));
 
         private static bool AllowRecruit(object __0, int __1)
         {
@@ -183,7 +194,7 @@ namespace TurfWars
 
         private static bool StartGangWar(bool test)
         {
-            if (current != null || aftermath.Any(PoliceInPursuit)) return false;
+            if (current != null || retreat != null) return false;
             string stage = phase.GetValue(null).ToString();
             if (stage != "None" && stage != "Staged") return true;
 
@@ -225,7 +236,7 @@ namespace TurfWars
             catch (Exception ex)
             {
                 Cancel();
-                mod.LoggerInstance.Warning("Falha ao iniciar disputa vis�vel: " + ex.GetBaseException().Message);
+                mod.LoggerInstance.Warning("Falha ao iniciar disputa visível: " + ex.GetBaseException().Message);
                 return true;
             }
         }
@@ -238,19 +249,59 @@ namespace TurfWars
 
             current = battle;
             battle.Pending = false;
-            float angle = Random.Range(0f, Mathf.PI * 2f);
-            Vector3 axis = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
-            var occupied = new List<Vector3>();
-            Spawn(battle.Defenders, battle.Defender, battle.Corner, -axis, occupied, null);
-            Spawn(battle.Attackers, battle.Attacker, battle.Corner, axis, occupied,
-                battle.Defenders.Select(unit => unit.SpawnPoint).ToList());
-            if (battle.Defenders.Count < 2 || battle.Attackers.Count < 2)
+            int defendersWanted = Random.Range(2, 7), attackersWanted = Random.Range(2, 7);
+            var rivals = new[] { battle.Attacker }.Concat(new[] { "Benzies", "LosRojos", "BlueTide" }
+                .Where(name => name != "Benzies" || (bool)benziesAround.GetValue(null))
+                .Select(name => Enum.Parse(crewId, name)))
+                .Where(crew => !Equals(crew, battle.Defender)).Distinct().ToArray();
+            foreach (var rival in rivals)
             {
+                battle.Attacker = rival;
+                var defenders = new List<Vector3>();
+                var attackers = new List<Vector3>();
+                for (int attempt = 0; attempt < 6; attempt++)
+                {
+                    float angle = Random.Range(0f, Mathf.PI * 2f);
+                    Vector3 axis = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                    var occupied = new List<Vector3>();
+                    var left = PlanSpawns(defendersWanted, battle.Corner, -axis, occupied);
+                    var right = left.Count < 2 ? new List<Vector3>() :
+                        PlanSpawns(attackersWanted, battle.Corner, axis, occupied);
+                    if (left.Count >= 2 && right.Count >= 2 &&
+                        left.Count + right.Count > defenders.Count + attackers.Count)
+                    {
+                        defenders = left;
+                        attackers = right;
+                    }
+                    if (defenders.Count == defendersWanted && attackers.Count == attackersWanted) break;
+                }
+                if (defenders.Count < 2 || attackers.Count < 2) break;
+                Spawn(battle.Defenders, battle.Defender, defenders);
+                Spawn(battle.Attackers, battle.Attacker, attackers);
+                if (battle.Defenders.Count >= 2 && battle.Attackers.Count >= 2)
+                {
+                    battle.NextCheck = Time.time;
+                    battle.LastProgress = Time.time;
+                    return true;
+                }
                 Cancel();
-                return false;
+                battle.Defenders.Clear();
+                battle.Attackers.Clear();
+                current = battle;
             }
-            battle.NextCheck = Time.time; battle.LastProgress = Time.time;
-            return true;
+            Cancel();
+            return false;
+        }
+
+        private static List<Vector3> PlanSpawns(int count, Vector3 centre, Vector3 direction, List<Vector3> occupied)
+        {
+            var positions = new List<Vector3>();
+            while (positions.Count < count && TrySpawnPoint(centre, direction, occupied, out var point))
+            {
+                occupied.Add(point);
+                positions.Add(point);
+            }
+            return positions;
         }
 
         internal static string JumpToNoon()
@@ -260,12 +311,12 @@ namespace TurfWars
             try
             {
                 S1API.GameTime.TimeManager.SetTime(1200);
-                return "Hora ajustada para 12:00. A disputa di�ria segue a chance normal.";
+                return "Hora ajustada para 12:00. A disputa diária segue a chance normal.";
             }
             catch (Exception ex)
             {
                 mod.LoggerInstance.Warning("Cheats: " + ex.GetBaseException().Message);
-                return "N�o foi poss�vel alterar a hora agora.";
+                return "Não foi possível alterar a hora agora.";
             }
         }
 
@@ -273,20 +324,21 @@ namespace TurfWars
         {
             string blocked = CheckHost();
             if (blocked != null) return blocked;
-            if (current != null && !current.Pending) return "J� existe uma batalha acontecendo.";
-            if (aftermath.Any(PoliceInPursuit)) return "A pol�cia ainda est� perseguindo os sobreviventes. Use Encerrar teste se precisar reiniciar.";
-            if (!CanStartNear()) return "Aproxime-se de um territ�rio rival. � preciso haver pelo menos dois territ�rios de NPCs.";
+            if (current != null && !current.Pending) return "Já existe uma batalha acontecendo.";
+            if (retreat != null) return "Os sobreviventes ainda estão fugindo. Aguarde ou use Encerrar teste.";
+            if (!CanStartNear()) return "Aproxime-se de um território rival. É preciso haver pelo menos dois territórios de NPCs.";
             if (current == null) StartGangWar(true);
             else if ((float)near.Invoke(null, new object[] { current.Corner }) <= VisibleRange) BeginCombat(current);
-            else return "J� h� uma disputa marcada no mapa. Aproxime-se do territ�rio piscando.";
-            return current != null && !current.Pending ? "Batalha iniciada. Feche o celular para ver o confronto."
-                : "A batalha n�o iniciou. Verifique se h� NPCs dispon�veis e se voc� j� est� em outro confronto.";
+            else return "Já há uma disputa marcada no mapa. Aproxime-se do território piscando.";
+            return current != null && !current.Pending
+                ? $"Batalha iniciada: {current.Attackers.Count} atacantes e {current.Defenders.Count} defensores."
+                : "Não foi possível reunir pelo menos dois membros de cada gangue em pontos externos conectados.";
         }
 
         private static string CheckHost()
         {
-            if (mod == null || api == null || turf == null || near == null) return "O complemento n�o est� dispon�vel.";
-            if ((bool)Property(api, "IsGuest").GetValue(null)) return "S� o anfitri�o pode usar o Cheats.";
+            if (mod == null || api == null || turf == null || near == null) return "O complemento não está disponível.";
+            if ((bool)Property(api, "IsGuest").GetValue(null)) return "Só o anfitrião pode usar o Cheats.";
             if (!(bool)Property(turf, "Ready").GetValue(null)) return "Carregue um save e aguarde o Turf Wars iniciar.";
             return null;
         }
@@ -296,9 +348,8 @@ namespace TurfWars
             var owned = ((IList)blocks.GetValue(null)).Cast<object>().Where(x => Convert.ToInt32(owner.GetValue(x)) is >= 1 and <= 3).ToList();
             return owned.Count >= 2 && owned.Any(x => (float)near.Invoke(null, new[] { corner.GetValue(x) }) <= VisibleRange);
         }
-        private static void Spawn(List<Combatant> side, object crew, Vector3 centre, Vector3 sideDirection, List<Vector3> occupied, List<Vector3> opposing)
+        private static void Spawn(List<Combatant> side, object crew, List<Vector3> positions)
         {
-            int count = Random.Range(2, 7);
             int[] slots = { 0, 1, 2, 3, 4, 5 };
             for (int i = slots.Length - 1; i > 0; i--)
             {
@@ -307,17 +358,22 @@ namespace TurfWars
             }
             foreach (int slot in slots)
             {
-                if (side.Count == count) break;
-                if (!TrySpawnPoint(centre, sideDirection, occupied, opposing, out var placement)) break;
+                if (side.Count == positions.Count) break;
+                var placement = positions[side.Count];
                 object unit = recruit.Invoke(null, new[] { crew, (object)slot });
                 if (unit == null) continue;
                 var member = new Combatant { Fighter = unit, SpawnPoint = placement, LastPosition = placement, LastOutside = placement, LastShotAt = Time.time };
                 var health = Native(member)?.Health;
                 if (health != null) member.HealthPointer = health.Pointer;
-                occupied.Add(placement);
                 side.Add(member);
                 Method(fighter, "WarpTo").Invoke(unit, new object[] { placement });
                 Method(fighter, "Show").Invoke(unit, new object[] { true });
+                if (!IsUp(member) || Native(member) == null)
+                {
+                    side.RemoveAt(side.Count - 1);
+                    Release(member);
+                    continue;
+                }
                 string selectedWeapon = weapons[Random.Range(0, weapons.Length)];
                 weapon.SetValue(unit, selectedWeapon);
                 ReconcileWeaponInventory(member, selectedWeapon);
@@ -326,12 +382,12 @@ namespace TurfWars
         }
 
         private static bool TrySpawnPoint(Vector3 centre, Vector3 side, List<Vector3> occupied,
-            List<Vector3> opposing, out Vector3 point)
+            out Vector3 point)
         {
             Vector3 across = new Vector3(-side.z, 0, side.x);
-            for (int i = 0; i < 28; i++)
+            for (int i = 0; i < 48; i++)
             {
-                Vector3 candidate = centre + side * Random.Range(5f, 16f) + across * Random.Range(-10f, 10f);
+                Vector3 candidate = centre + side * Random.Range(3f, 24f) + across * Random.Range(-16f, 16f);
                 object[] sample = { candidate, 1.1f, Vector3.zero };
                 if (!(bool)navPoint.Invoke(null, sample)) continue;
                 Vector3 at = (Vector3)sample[2];
@@ -340,7 +396,7 @@ namespace TurfWars
                     occupied.Any(other => (other - at).sqrMagnitude < 4f) ||
                     Physics.OverlapCapsule(at + Vector3.up * 0.45f, at + Vector3.up * 1.55f,
                         0.33f, ~0, QueryTriggerInteraction.Ignore).Any(IsWorldObstacle) ||
-                    (opposing != null && !opposing.Any(other => ClearShot(at, other)))) continue;
+                    (occupied.Count > 0 && !OutsidePath(occupied[0], at, centre))) continue;
                 point = at;
                 return true;
             }
@@ -390,7 +446,11 @@ namespace TurfWars
                 if (Time.time < battle.NextCheck) return;
                 battle.NextCheck = Time.time + 0.5f;
                 var participants = battle.Defenders.Concat(battle.Attackers).ToArray();
-                foreach (var unit in participants) IsDead(unit);
+                foreach (var unit in participants)
+                {
+                    IsDead(unit);
+                    KeepParticipantVisible(unit);
+                }
                 UpdatePolice(battle);
                 var defenders = battle.Defenders.Where(IsUp).ToList();
                 var attackers = battle.Attackers.Where(IsUp).ToList();
@@ -399,16 +459,11 @@ namespace TurfWars
                 var police = battle.Police.Values.Where(PoliceUp).ToList();
                 var attackerCanTake = defendersEliminated && attackers.Count > 0;
                 var policeCanTake = police.Count > 0 && defenders.Count == 0 && attackers.Count == 0;
-                if (Equals(owner.GetValue(battle.Block), battle.Defender))
-                {
-                    if (policeCanTake)
-                        Claim(battle, Enum.ToObject(crewId, PoliceOwner));
-                    else if (attackerCanTake)
-                        Claim(battle);
-                }
                 if (policeCanTake || attackerCanTake || attackersEliminated ||
                     (defenders.Count == 0 && attackers.Count == 0))
                 {
+                    battle.Winner = policeCanTake ? Enum.ToObject(crewId, PoliceOwner) :
+                        attackerCanTake ? battle.Attacker : null;
                     Finish(battle);
                     return;
                 }
@@ -436,7 +491,7 @@ namespace TurfWars
             catch (Exception ex)
             {
                 Cancel();
-                LoggerInstance.Warning("Disputa vis�vel encerrada: " + ex.GetBaseException().Message);
+                LoggerInstance.Warning("Disputa visível encerrada: " + ex.GetBaseException().Message);
             }
         }
 
@@ -509,6 +564,7 @@ namespace TurfWars
                 var unit = allies[i];
                 var position = ((GameObject)go.GetValue(unit.Fighter)).transform.position;
                 unit.LastPosition = position;
+                if (ContinueDetour(unit, position)) continue;
                 var firearm = KeepEquipped(unit);
                 var encounter = current;
                 if (encounter != null && FlatDistanceSquared(position, encounter.Corner) > CombatRadius * CombatRadius)
@@ -580,6 +636,7 @@ namespace TurfWars
         private static void Finish(Battle battle)
         {
             current = null;
+            retreat = battle;
             copsRelease?.Invoke(null, null);
             foreach (var unit in battle.Attackers.Concat(battle.Defenders))
             {
@@ -597,18 +654,21 @@ namespace TurfWars
 
         private static void UpdateAftermath()
         {
-            if (aftermath.Count == 0 || Time.time < nextAftermath) return;
+            if (Time.time < nextAftermath) return;
             nextAftermath = Time.time + 0.5f;
             for (int i = aftermath.Count - 1; i >= 0; i--)
             {
                 var unit = aftermath[i];
                 if (!(go.GetValue(unit.Fighter) is GameObject body) || body == null ||
-                    (Time.unscaledTime >= unit.RemoveAfter && !PoliceInPursuit(unit) && SpectatorDistance(body.transform.position) > CleanupDistance))
+                    (Time.unscaledTime >= unit.RemoveAfter && !PoliceInPursuit(unit) &&
+                     SpectatorDistance(body.transform.position) > CleanupDistance &&
+                     (unit.Retreating && IsUp(unit) || SpectatorDistance(unit.Origin) > CleanupDistance)))
                 {
                     aftermath.RemoveAt(i);
                     Release(unit);
                     continue;
                 }
+                KeepParticipantVisible(unit);
                 if (!unit.Retreating) continue;
                 if (!IsUp(unit))
                 {
@@ -616,6 +676,7 @@ namespace TurfWars
                     continue;
                 }
                 Vector3 position = body.transform.position;
+                if (ContinueDetour(unit, position)) continue;
                 KeepEquipped(unit);
                 if (KeepDistanceFromPlayer(unit, position, 17f)) continue;
                 if (unit.PlayerTarget != null)
@@ -632,14 +693,30 @@ namespace TurfWars
                 if (direction.sqrMagnitude < 0.25f) direction = Vector3.right;
                 direction.Normalize();
                 Vector3 lateral = Vector3.Cross(Vector3.up, direction);
-                for (int attempt = 0; attempt < 4; attempt++)
+                for (int attempt = 0; attempt < 9; attempt++)
                 {
-                    float offset = attempt == 0 ? 0f : (attempt % 2 == 0 ? -1f : 1f) * attempt * 5f;
-                    if (Move(unit, position + direction * (22f - attempt * 4f) + lateral * offset, false)) break;
+                    float angle = (attempt % 2 == 0 ? -1f : 1f) * ((attempt + 1) / 2) * 22.5f * Mathf.Deg2Rad;
+                    Vector3 route = direction * Mathf.Cos(angle) + lateral * Mathf.Sin(angle);
+                    if (Move(unit, position + route * 20f, false) ||
+                        Move(unit, position + route * 8f, false)) break;
                 }
+            }
+            if (retreat != null && !aftermath.Any(unit => unit.Encounter == retreat && unit.Retreating && IsUp(unit)))
+            {
+                var completed = retreat;
+                retreat = null;
+                if (completed.Winner != null && Equals(owner.GetValue(completed.Block), completed.Defender))
+                    Claim(completed, completed.Winner);
+                if (phoneMap != null) Method(map, "Fill").Invoke(phoneMap, null);
             }
         }
 
+        private static void KeepParticipantVisible(Combatant unit)
+        {
+            var npc = Native(unit);
+            if (npc != null && !npc.isVisible)
+                npc.SetVisible(true, (bool)Property(api, "IsHost").GetValue(null));
+        }
 
         internal static string ResetTest()
         {
@@ -663,7 +740,7 @@ namespace TurfWars
                 }
             var local = Player.Local;
             if (local != null) nearest = Mathf.Min(nearest, Vector3.Distance(local.transform.position, position));
-            return nearest;
+            return nearest == float.MaxValue ? 0f : nearest;
         }
 
         private const float CleanupDistance = 110f;
@@ -780,7 +857,7 @@ namespace TurfWars
 
         private static void PoliceName(object __0, ref string __result)
         {
-            if (Convert.ToInt32(__0) == PoliceOwner) __result = English() ? "Police" : "Pol�cia";
+            if (Convert.ToInt32(__0) == PoliceOwner) __result = English() ? "Police" : "Polícia";
         }
 
         private static bool English()
@@ -959,6 +1036,7 @@ namespace TurfWars
 
         private static void ResetParticipants()
         {
+            retreat = null;
             foreach (var encounter in aftermath.Select(unit => unit.Encounter).Where(x => x != null).Distinct())
                 ReleasePursuit(encounter);
             var remaining = aftermath.ToArray();
@@ -1004,11 +1082,13 @@ namespace TurfWars
         {
             var npc = __instance?.Npc;
             if (!IsCombatant(npc)) return true;
+            var unit = TrackedGangster(npc);
+            if (unit.DetourUntil > Time.time) return false;
             var centre = current.Corner;
             var requested = ClampToFight(centre, __0);
             if (!NavMesh.SamplePosition(requested, out var hit, 2f, NavMesh.AllAreas) ||
                 FlatDistanceSquared(hit.position, centre) > CombatRadius * CombatRadius ||
-                !OutsidePath(npc.transform.position, hit.position, centre)) return false;
+                !OutsidePath(npc.transform.position, hit.position, centre)) return QueueDetour(unit, __0);
             __0 = hit.position;
             return true;
         }
@@ -1049,7 +1129,7 @@ namespace TurfWars
             Vector3? centre = unit.Retreating || current == null ? null : current.Corner;
             if (centre.HasValue) __0 = ClampToFight(centre.Value, __0);
             if (!NavMesh.SamplePosition(__0, out var candidate, 1.8f, NavMesh.AllAreas) ||
-                !OutsidePath(npc.transform.position, candidate.position, centre)) return false;
+                !OutsidePath(npc.transform.position, candidate.position, centre)) return QueueDetour(unit, __0);
             __0 = candidate.position;
             return true;
         }
@@ -1060,7 +1140,8 @@ namespace TurfWars
             var unit = TrackedGangster(npc);
             if (unit == null) return true;
             Vector3? centre = unit.Retreating || current == null ? null : current.Corner;
-            return __0 != null && OutsidePath(npc.transform.position, __0.position, centre);
+            if (__0 == null) return false;
+            return OutsidePath(npc.transform.position, __0.position, centre) || QueueDetour(unit, __0.position);
         }
 
         private static bool BlockTransitForGangsters(NPCMovement __instance) =>
@@ -1129,6 +1210,7 @@ namespace TurfWars
                 Method(fighter, "Show").Invoke(unit.Fighter, new object[] { true });
                 KeepEquipped(unit);
                 unit.NextMove = 0;
+                QueueDetour(unit, position);
             }
         }
 
@@ -1145,6 +1227,45 @@ namespace TurfWars
             foreach (float offset in new[] { 1.8f, 3.5f, 6f })
                 foreach (Vector3 direction in new[] { towardUs, lateral, -lateral })
                     if (Move(unit, rival + direction * offset, false)) return;
+            QueueDetour(unit, rival);
+        }
+
+        private static bool QueueDetour(Combatant unit, Vector3 blocked)
+        {
+            if (unit.DetourUntil <= Time.time && !unit.NeedsDetour)
+            {
+                unit.NeedsDetour = true;
+                unit.BlockedDestination = blocked;
+            }
+            return false;
+        }
+
+        private static bool ContinueDetour(Combatant unit, Vector3 position)
+        {
+            if (unit.DetourUntil > Time.time) return true;
+            if (!unit.NeedsDetour) return false;
+            unit.NeedsDetour = false;
+            Vector3 away = position - unit.BlockedDestination;
+            away.y = 0;
+            if (away.sqrMagnitude < 0.25f) away = position - unit.SpawnPoint;
+            away.y = 0;
+            if (away.sqrMagnitude < 0.25f) away = Vector3.right;
+            away.Normalize();
+            Vector3 lateral = Vector3.Cross(Vector3.up, away);
+            foreach (var direction in new[] { away, (away + lateral).normalized,
+                (away - lateral).normalized, lateral, -lateral })
+            {
+                foreach (float distance in new[] { 11f, 6f })
+                {
+                    Vector3 candidate = position + direction * distance;
+                    if (current != null && !unit.Retreating)
+                        candidate = ClampToFight(current.Corner, candidate);
+                    if (FlatDistanceSquared(position, candidate) < 9f || !Move(unit, candidate, false)) continue;
+                    unit.DetourUntil = Time.time + 2.5f;
+                    return true;
+                }
+            }
+            return false;
         }
 
 
@@ -1208,9 +1329,7 @@ namespace TurfWars
             if (phoneMap == null || !(mapRoot.GetValue(phoneMap) is GameObject root) ||
                 root == null || !root.activeInHierarchy) return;
             if (current != null) PaintBattle(current);
-            foreach (var encounter in aftermath.Where(unit => unit.Retreating && IsUp(unit))
-                .Select(unit => unit.Encounter).Where(x => x != null && x != current).Distinct())
-                PaintBattle(encounter);
+            if (retreat != null) PaintBattle(retreat);
         }
 
         private static void PaintBattle(Battle encounter)
@@ -1227,4 +1346,3 @@ namespace TurfWars
         }
     }
 }
-
