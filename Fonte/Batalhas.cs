@@ -20,7 +20,7 @@ using Il2CppScheduleOne.Interaction;
 using Il2CppScheduleOne.NPCs.Behaviour;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.12", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.13", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -57,6 +57,8 @@ namespace TurfWars
             internal bool Dead, Retreating;
             internal float NextMove, RemoveAfter;
             internal IntPtr HealthPointer, PoliceTarget;
+            internal int LastAmmo = -1;
+            internal float NextEngage, LastShotAt;
             internal Vector3 LastPosition;
             internal GameObject WeaponDrop;
             internal bool Dropped, Collected;
@@ -91,6 +93,7 @@ namespace TurfWars
             internal Arrival Arrival;
             internal float ArrivalDeadline, ArrivalCheck, RoadSearchUntil;
             internal int DefenderCount, AttackerCount;
+            internal Vector3 MeetingPoint;
             internal bool DefendersCalled, AttackersCalled, DefendersReinforced, AttackersReinforced;
             internal float NextReinforcement;
             internal readonly List<ArrivalCar> Cars = new List<ArrivalCar>();
@@ -311,8 +314,9 @@ namespace TurfWars
                 var occupied = battle.Defenders.Select(unit => unit.SpawnPoint).ToList();
                 Spawn(battle.Defenders, battle.Defender, battle.Corner, -axis, occupied, true, battle.DefenderCount);
                 if (battle.Defenders.Count < 2) return;
+                battle.MeetingPoint = battle.Defenders[0].SpawnPoint;
                 battle.Arrival = Arrival.WaitingForCars;
-                battle.RoadSearchUntil = Time.unscaledTime + 7f;
+                battle.RoadSearchUntil = Time.unscaledTime + 16f;
                 battle.ArrivalCheck = Time.unscaledTime + 1.25f;
                 return;
             }
@@ -369,14 +373,14 @@ namespace TurfWars
                 }
                 if (!car.DismountRequested)
                 {
-                    if ((car.Vehicle.transform.position - car.LastCarPosition).sqrMagnitude >= 4f)
+                    if ((car.Vehicle.transform.position - car.LastCarPosition).sqrMagnitude >= 1f)
                     {
                         car.LastCarPosition = car.Vehicle.transform.position;
                         car.LastCarProgress = Time.unscaledTime;
                     }
                     if (!ShouldPark(car, battle))
                     {
-                        if (car.RouteFailed || Time.unscaledTime - car.LastCarProgress >= 9f)
+                        if (car.RouteFailed || Time.unscaledTime - car.LastCarProgress >= 14f)
                         {
                             StartOnFoot(battle);
                             return;
@@ -394,7 +398,7 @@ namespace TurfWars
                         var npc = Native(unit);
                         if (npc != null && npc.CurrentVehicle == car.Vehicle) npc.ExitVehicle();
                     }
-                    if (Time.unscaledTime - car.DismountAt >= 4f)
+                    if (Time.unscaledTime - car.DismountAt >= 7f)
                     {
                         StartOnFoot(battle);
                         return;
@@ -418,15 +422,17 @@ namespace TurfWars
             var places = UnityEngine.Object.FindObjectsByType<ParkingSpot>(FindObjectsSortMode.None)
                 .Where(spot => spot != null && spot.AlignmentPoint != null && spot.OccupantVehicle == null)
                 .Select(spot => spot.AlignmentPoint).ToList();
-            var destinations = places.Where(spot => (spot.position - battle.Corner).sqrMagnitude <= 4225f && OpenRoad(spot, false) && WalkPath(spot.position + spot.right * 2.8f, battle.Corner, out _))
+            var destinations = places.Where(spot => (spot.position - battle.MeetingPoint).sqrMagnitude <= 8100f && OpenRoad(spot, false) && WalkPath(spot.position + spot.right * 2.8f, battle.MeetingPoint, out _))
                 .OrderBy(spot => (spot.position - battle.Corner).sqrMagnitude).ToList();
             var starts = places.Where(spot =>
             {
                 float distance = (spot.position - battle.Corner).sqrMagnitude;
-                return distance >= 2025f && distance <= 40000f && !SeenByPlayer(spot.position) && OpenRoad(spot, true);
+                return distance >= 900f && distance <= 90000f && !SeenByPlayer(spot.position) && OpenRoad(spot, true);
             }).OrderBy(spot => (spot.position - battle.Corner).sqrMagnitude).ToList();
-            int carsNeeded = Mathf.CeilToInt((float)battle.AttackerCount / prefab.Seats.Length);
-            if (destinations.Count < carsNeeded || starts.Count < carsNeeded) return false;
+            if (destinations.Count == 0 || starts.Count == 0) return false;
+            int availableCars = Mathf.Min(destinations.Count, starts.Count);
+            int desiredCars = Mathf.CeilToInt((float)battle.AttackerCount / prefab.Seats.Length);
+            int carsNeeded = Mathf.Min(availableCars, desiredCars);
 
             var slots = Enumerable.Range(0, 6).OrderBy(_ => Random.value).ToList();
             for (int i = 0; i < carsNeeded; i++)
@@ -455,6 +461,7 @@ namespace TurfWars
                     var npc = Native(member);
                     if (npc == null) { ClearFailedConvoy(battle); return false; }
                     if (npc.Health != null) member.HealthPointer = npc.Health.Pointer;
+                    RestoreParticipant(member);
                     Method(fighter, "Show").Invoke(unit, new object[] { false });
                     weapon.SetValue(unit, weapons[Random.Range(0, weapons.Length)]);
                     npc.EnterVehicle(null, vehicle);
@@ -559,6 +566,7 @@ namespace TurfWars
                 if (health != null) member.HealthPointer = health.Pointer;
                 occupied.Add(placement);
                 side.Add(member);
+                RestoreParticipant(member);
                 Method(fighter, "WarpTo").Invoke(unit, new object[] { placement });
                 Method(fighter, "Show").Invoke(unit, new object[] { true });
                 weapon.SetValue(unit, weapons[Random.Range(0, weapons.Length)]);
@@ -788,18 +796,9 @@ namespace TurfWars
                 {
                     if (unit.Target != target.Unit || unit.PlayerTarget != null)
                         attack.Invoke(unit.Fighter, new[] {target.Unit.Fighter});
+                    KeepNpcCombat(unit, target.Unit, firearm, position, target.Body.transform.position);
                     unit.Target = target.Unit;
                     unit.PlayerTarget = null;
-                    if (!IsUp(target.Unit) && firearm != null && firearm.CanShoot() &&
-                        (target.Body.transform.position - position).sqrMagnitude <= 80f)
-                    {
-                        var health = Native(target.Unit)?.Health;
-                        if (health != null && !health.IsDead)
-                        {
-                            firearm.Shoot(target.Body.transform.position + Vector3.up * 0.35f);
-                            health.TakeDamage(Mathf.Max(1f, firearm.Damage), true);
-                        }
-                    }
                 }
                 else
                 {
@@ -1033,6 +1032,11 @@ namespace TurfWars
                     npc.Movement.SetAgentSpeed(npc.Movement.DefaultWalkSpeed);
                 }
                 object owned = own.GetValue(unit.Fighter);
+                if (owned != null)
+                {
+                    Method(fighter, "Show").Invoke(unit.Fighter, new object[] { false });
+                    RestoreParticipant(unit);
+                }
                 if (owned == null) despawn.Invoke(unit.Fighter, null);
                 else hide.Invoke(null, new[] { owned });
             }
@@ -1074,18 +1078,12 @@ namespace TurfWars
             foreach (var unit in car.Passengers)
             {
                 var npc = Native(unit);
-                if (npc == null || npc.CurrentVehicle == car.Vehicle) return false;
+                if (npc == null || npc.IsInVehicle || npc.CurrentVehicle == car.Vehicle) return false;
             }
             foreach (var unit in car.Passengers)
             {
                 var npc = Native(unit);
                 if (npc == null) continue;
-                Vector3 offset = car.Vehicle.transform.right * (2.4f + car.Passengers.IndexOf(unit) * 0.65f);
-                Vector3 exit = car.Vehicle.transform.position + offset;
-                object[] sample = { exit, 1.6f, Vector3.zero };
-                if ((bool)navPoint.Invoke(null, sample) &&
-                    (npc.transform.position - car.Vehicle.transform.position).sqrMagnitude < 4f)
-                    Method(fighter, "WarpTo").Invoke(unit.Fighter, new[] { sample[2] });
                 Method(fighter, "Show").Invoke(unit.Fighter, new object[] { true });
                 Method(fighter, "Arm").Invoke(unit.Fighter, null);
             }
@@ -1377,7 +1375,7 @@ namespace TurfWars
             forward.Normalize();
             Vector3 point = marker.position + Vector3.up * 0.9f;
             var rotation = Quaternion.LookRotation(forward);
-            var bounds = new Vector3(1.08f, 0.65f, staging ? 2.55f : 2.8f);
+            var bounds = new Vector3(0.94f, 0.57f, staging ? 2.25f : 2.3f);
             if (Physics.OverlapBox(point, bounds, rotation, ~0, QueryTriggerInteraction.Ignore).Any(IsWorldObstacle))
                 return false;
             if (!staging) return true;
@@ -1433,7 +1431,7 @@ namespace TurfWars
         {
             battle.Arrival = Arrival.Rallying;
             battle.ArrivalCheck = Time.unscaledTime;
-            battle.ArrivalDeadline = Time.unscaledTime + 25f;
+            battle.ArrivalDeadline = Time.unscaledTime + 30f;
         }
 
         private static void UpdateRally(Battle battle)
@@ -1453,19 +1451,17 @@ namespace TurfWars
                 Vector3 currentPosition = npc.transform.position;
                 var nearest = defenders.OrderBy(body => (body.transform.position - currentPosition).sqrMagnitude).First();
                 Vector3 target = nearest.transform.position;
-                if ((target - currentPosition).sqrMagnitude <= 324f && ClearShot(currentPosition, target))
+                if ((target - currentPosition).sqrMagnitude <= 625f && ClearShot(currentPosition, target))
                 {
                     arrived++;
                     continue;
                 }
                 if (Time.time < unit.NextMove) continue;
                 unit.NextMove = Time.time + 0.85f;
-                if (WalkPath(currentPosition, target, out var point)) Move(unit, point, false, true);
+                if (WalkPath(currentPosition, target, out var point) && Move(unit, point, false, true)) continue;
+                Move(unit, battle.MeetingPoint, false, true);
             }
-            if (arrived < Mathf.Min(2, standing.Count)) return;
-            battle.Arrival = Arrival.Combat;
-            battle.NextCheck = Time.time;
-            battle.LastProgress = Time.time;
+            if (arrived > 0) BeginFirefight(battle);
         }
 
         private static bool ShouldPark(ArrivalCar car, Battle battle)
@@ -1475,8 +1471,58 @@ namespace TurfWars
             bool nearStop = (position - car.Destination).sqrMagnitude <= 225f;
             bool ended = car.RouteComplete || car.RouteFailed || Time.unscaledTime - car.LastCarProgress >= 7f;
             if (!nearStop && !ended) return false;
-            return (position - battle.Corner).sqrMagnitude <= 4900f &&
-                WalkPath(position + car.Vehicle.transform.right * 2.8f, battle.Corner, out _);
+            return (position - battle.MeetingPoint).sqrMagnitude <= 8100f &&
+                WalkPath(position + car.Vehicle.transform.right * 2.8f, battle.MeetingPoint, out _);
+        }
+
+
+        private static void RestoreParticipant(Combatant unit)
+        {
+            var health = Native(unit)?.Health;
+            if (health == null) return;
+            if (health.IsDead || health.IsKnockedOut) health.Revive();
+            health.RestoreHealth();
+        }
+
+        private static void BeginFirefight(Battle battle)
+        {
+            battle.Arrival = Arrival.Combat;
+            battle.NextCheck = Time.time;
+            battle.LastProgress = Time.time;
+            foreach (var unit in battle.Attackers.Concat(battle.Defenders))
+            {
+                unit.NextMove = 0;
+                unit.LastShotAt = Time.time;
+                EnsureVisible(unit);
+            }
+        }
+
+        private static void KeepNpcCombat(Combatant unit, Combatant target,
+            Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon gunModel, Vector3 position, Vector3 targetPosition)
+        {
+            var npc = Native(unit);
+            var combat = npc?.Behaviour?.CombatBehaviour;
+            var targetNpc = Native(target);
+            if (combat == null || targetNpc == null || targetNpc.Health == null || targetNpc.Health.IsDead) return;
+            if (Time.time >= unit.NextEngage && (unit.Target != target || !combat.Active))
+            {
+                unit.NextEngage = Time.time + 2f;
+                if (targetNpc.NetworkObject != null)
+                {
+                    if (gunModel == null) Method(fighter, "Arm").Invoke(unit.Fighter, null);
+                    combat.SetTargetAndEnable_Server(targetNpc.NetworkObject);
+                }
+            }
+            if (gunModel == null) return;
+            if (gunModel.currentAmmo < unit.LastAmmo) unit.LastShotAt = Time.time;
+            unit.LastAmmo = gunModel.currentAmmo;
+            if (Time.time - unit.LastShotAt < 4f || (targetPosition - position).sqrMagnitude > 625f ||
+                !gunModel.CanShoot() || !ClearShot(position, targetPosition)) return;
+            gunModel.Shoot(targetPosition + Vector3.up * (IsUp(target) ? 1.2f : 0.35f));
+            unit.LastShotAt = Time.time;
+            unit.LastAmmo = gunModel.currentAmmo;
+            if (!IsUp(target) || Random.value < 0.66f)
+                targetNpc.Health.TakeDamage(Mathf.Max(1f, gunModel.Damage), true);
         }
 
 
