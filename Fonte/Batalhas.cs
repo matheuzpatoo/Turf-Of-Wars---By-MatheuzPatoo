@@ -2,6 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using MelonLoader.Utils;
 using System.Reflection;
 using HarmonyLib;
 using MelonLoader;
@@ -14,7 +16,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.29", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.30", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -28,6 +30,8 @@ namespace TurfWars
         private static readonly List<GameObject> drops = new List<GameObject>();
         private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static Battles mod;
+        private static readonly object traceFileLock = new object();
+        private static StreamWriter traceFile;
         private static Type turf, block, fighter, crews, crewId, info, world, api, gate, map;
         private static MethodInfo near, recruit, navPoint, covered, attack, standDown, hide, despawn, setOwner, notify, colour, crewName, endFight, nearestPlayer, attackPlayer, attackObject, copsTick, copsRelease, copsEngage, copsReleaseOfficer;
         private static FieldInfo blocks, owner, corner, blockName, phase, activeBlock, own, weapon, markers, copsBusy;
@@ -94,7 +98,8 @@ namespace TurfWars
             mod = this;
             try
             {
-                Trace("mod.init", detail: "version=0.0.29");
+                OpenTraceFile();
+                Trace("mod.init", detail: "version=0.0.30");
                 Bind();
                 Patch(turf, "GangWar", nameof(BeforeGangWar));
                 Patch(turf, "StageNearest", nameof(AllowStaging));
@@ -140,6 +145,7 @@ namespace TurfWars
             catch (Exception ex)
             {
                 HarmonyInstance.UnpatchSelf();
+                Trace("mod.init.error", detail: ex.ToString());
                 LoggerInstance.Error("Batalhas visíveis indisponíveis: " + ex);
             }
         }
@@ -192,8 +198,55 @@ namespace TurfWars
         private static void Trace(string action, Battle battle = null, Combatant unit = null, string detail = null, bool inferBattle = true)
         {
             if (inferBattle) battle ??= unit?.Encounter ?? current ?? retreat;
-            mod.LoggerInstance.Msg($"[TW-TRACE] t={Time.unscaledTime:F2} event={action} " +
-                $"battle={battle?.Id.ToString() ?? "-"} npc={unit?.Id.ToString() ?? "-"} {detail}");
+            string line = $"[TW-TRACE] t={Time.unscaledTime:F2} event={action} " +
+                $"battle={battle?.Id.ToString() ?? "-"} npc={unit?.Id.ToString() ?? "-"} {detail}";
+            lock (traceFileLock)
+            {
+                try { traceFile?.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss.fff zzz}] {line}"); }
+                catch (IOException ex) { CloseTraceFile(); mod.LoggerInstance.Warning("Falha ao gravar o log TurfWars: " + ex.Message); }
+                catch (UnauthorizedAccessException ex) { CloseTraceFile(); mod.LoggerInstance.Warning("Falha ao gravar o log TurfWars: " + ex.Message); }
+            }
+            mod.LoggerInstance.Msg(line);
+        }
+
+        private void OpenTraceFile()
+        {
+            try
+            {
+                var directory = Path.Combine(MelonEnvironment.UserDataDirectory, "TurfWars", "Logs");
+                Directory.CreateDirectory(directory);
+                string sessionName = $"TurfWars-{DateTime.Now:yyyy-MM-dd_HH-mm-ss-fff}-{Guid.NewGuid():N}.txt";
+                string path = Path.Combine(directory, sessionName);
+                lock (traceFileLock)
+                {
+                    traceFile = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read));
+                    traceFile.AutoFlush = true;
+                }
+                LoggerInstance.Msg("Log da sessão TurfWars: " + path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                CloseTraceFile();
+                LoggerInstance.Warning("Falha ao abrir o log TurfWars: " + ex.Message);
+            }
+        }
+
+        private static void CloseTraceFile()
+        {
+            lock (traceFileLock)
+            {
+                var writer = traceFile;
+                traceFile = null;
+                try { writer?.Dispose(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        public override void OnDeinitializeMelon()
+        {
+            Trace("mod.shutdown");
+            CloseTraceFile();
         }
 
         private static string Point(Vector3 p) => $"({p.x:F2},{p.y:F2},{p.z:F2})";
