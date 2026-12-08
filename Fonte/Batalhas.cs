@@ -5,6 +5,7 @@ using System.Linq;
 using System.IO;
 using MelonLoader.Utils;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
@@ -16,7 +17,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.32", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.33", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -42,7 +43,7 @@ namespace TurfWars
         private static readonly Queue<int> scheduledWars = new Queue<int>();
         private static int scheduleDay = -1, lastGameMinute = -1, scheduledMask;
         private static float nextScheduleCheck, nextScheduleAttempt;
-        private static bool ready;
+        private static bool ready, initializationPending;
         private static float nextUpdateWarning;
         private static int nextBattleId, nextNpcId;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
@@ -102,49 +103,22 @@ namespace TurfWars
         public override void OnInitializeMelon()
         {
             mod = this;
+            initializationPending = true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void InitializeBattles()
+        {
+            initializationPending = false;
+            OpenTraceFile();
+            Trace("mod.init", detail: "version=0.0.33");
             try
             {
-                OpenTraceFile();
-                Trace("mod.init", detail: "version=0.0.32");
                 Bind();
-                Patch(turf, "GangWar", nameof(BeforeGangWar));
-                Patch(turf, "StageNearest", nameof(AllowStaging));
-                Patch(turf, "ParkIdle", nameof(AllowNormalCombat));
-                Patch(turf, "UpdateThreat", nameof(AllowNormalCombat));
-                Patch(turf, "Reset", nameof(BeforeReset));
-                Patch(crews, "Hide", nameof(AllowHide));
-                Patch(crews, "Park", nameof(AllowHide));
-                Patch(turf, "Recruit", nameof(AllowRecruit));
-                Patch(fighter, "Show", nameof(AllowFighterHide));
-                Patch(fighter, "Despawn", nameof(AllowDespawn));
-                Patch(map, "Fill", nameof(AfterMap), true);
-                Patch(typeof(CombatBehaviour), "ClearWeapon", nameof(KeepCombatWeapon));
-                Patch(typeof(CombatBehaviour), "SetWeaponRaised", nameof(KeepWeaponRaised));
-                Patch(typeof(CombatBehaviour), "SetDestination", nameof(LimitNativeDestination),
-                    arguments: new[] { typeof(Vector3), typeof(bool), typeof(float) });
-                Patch(typeof(NPC), "SetVisible", nameof(AllowNativeHide),
-                    arguments: new[] { typeof(bool), typeof(bool) });
-                Patch(typeof(Il2CppScheduleOne.Cartel.CartelGoon), "Despawn", nameof(AllowGoonDespawn),
-                    arguments: Type.EmptyTypes);
-                foreach (var destination in typeof(NPCMovement).GetMethods(Members).Where(method =>
-                    method.Name == "SetDestination" && method.GetParameters().Length > 0))
-                {
-                    Type argument = destination.GetParameters()[0].ParameterType;
-                    string hook = argument == typeof(Vector3) ? nameof(CheckWalkingPoint)
-                        : argument == typeof(Transform) ? nameof(CheckWalkingTransform) : nameof(BlockTransitForGangsters);
-                    HarmonyInstance.Patch(destination, prefix: new HarmonyMethod(Method(typeof(Battles), hook)));
-                    Trace("hook.ready", detail: $"{destination.DeclaringType.Name}.{destination} -> {hook}");
-                }
-                Patch(typeof(NPCHealth), "Die", nameof(DeathObserved));
-                Patch(typeof(NPCHealth), "TakeDamage", nameof(DamageObserved),
-                    arguments: new[] { typeof(float), typeof(bool) });
-                Patch(typeof(NPCHealth), "KnockOut", nameof(KnockoutObserved), arguments: Type.EmptyTypes);
-                Patch(typeof(NPC), "OnDestroy", nameof(DestructionObserved), arguments: Type.EmptyTypes);
-                Patch(typeof(Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon),
-                    "Shoot", nameof(ShotObserved), arguments: new[] { typeof(Vector3) });
-                Patch(info, "Colour", nameof(PoliceColour), true);
-                Patch(info, "Name", nameof(PoliceName), true);
-                Patch(info, "Title", nameof(PoliceName), true);
+                Trace("mod.init.managed_hooks");
+                InstallManagedHooks();
+                Trace("mod.init.native_hooks");
+                InstallNativeHooks();
                 ready = true;
                 LoggerInstance.Msg("Proteção de visibilidade das batalhas ativa.");
             }
@@ -154,6 +128,55 @@ namespace TurfWars
                 Trace("mod.init.error", detail: ex.ToString());
                 LoggerInstance.Error("Batalhas visíveis indisponíveis: " + ex);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void InstallManagedHooks()
+        {
+            Patch(turf, "GangWar", nameof(BeforeGangWar));
+            Patch(turf, "StageNearest", nameof(AllowStaging));
+            Patch(turf, "ParkIdle", nameof(AllowNormalCombat));
+            Patch(turf, "UpdateThreat", nameof(AllowNormalCombat));
+            Patch(turf, "Reset", nameof(BeforeReset));
+            Patch(crews, "Hide", nameof(AllowHide));
+            Patch(crews, "Park", nameof(AllowHide));
+            Patch(turf, "Recruit", nameof(AllowRecruit));
+            Patch(fighter, "Show", nameof(AllowFighterHide));
+            Patch(fighter, "Despawn", nameof(AllowDespawn));
+            Patch(map, "Fill", nameof(AfterMap), true);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void InstallNativeHooks()
+        {
+            Patch(typeof(CombatBehaviour), "ClearWeapon", nameof(KeepCombatWeapon));
+            Patch(typeof(CombatBehaviour), "SetWeaponRaised", nameof(KeepWeaponRaised));
+            Patch(typeof(CombatBehaviour), "SetDestination", nameof(LimitNativeDestination),
+                arguments: new[] { typeof(Vector3), typeof(bool), typeof(float) });
+            Patch(typeof(NPC), "SetVisible", nameof(AllowNativeHide),
+                arguments: new[] { typeof(bool), typeof(bool) });
+            Patch(typeof(Il2CppScheduleOne.Cartel.CartelGoon), "Despawn", nameof(AllowGoonDespawn),
+                arguments: Type.EmptyTypes);
+            foreach (var destination in typeof(NPCMovement).GetMethods(Members).Where(method =>
+                method.Name == "SetDestination" && method.GetParameters().Length > 0))
+            {
+                Type argument = destination.GetParameters()[0].ParameterType;
+                string hook = argument == typeof(Vector3) ? nameof(CheckWalkingPoint)
+                    : argument == typeof(Transform) ? nameof(CheckWalkingTransform) : nameof(BlockTransitForGangsters);
+                Trace("hook.install", detail: $"{destination.DeclaringType.Name}.{destination} -> {hook}");
+                HarmonyInstance.Patch(destination, prefix: new HarmonyMethod(Method(typeof(Battles), hook)));
+                Trace("hook.ready", detail: $"{destination.DeclaringType.Name}.{destination} -> {hook}");
+            }
+            Patch(typeof(NPCHealth), "Die", nameof(DeathObserved));
+            Patch(typeof(NPCHealth), "TakeDamage", nameof(DamageObserved),
+                arguments: new[] { typeof(float), typeof(bool) });
+            Patch(typeof(NPCHealth), "KnockOut", nameof(KnockoutObserved), arguments: Type.EmptyTypes);
+            Patch(typeof(NPC), "OnDestroy", nameof(DestructionObserved), arguments: Type.EmptyTypes);
+            Patch(typeof(Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon),
+                "Shoot", nameof(ShotObserved), arguments: new[] { typeof(Vector3) });
+            Patch(info, "Colour", nameof(PoliceColour), true);
+            Patch(info, "Name", nameof(PoliceName), true);
+            Patch(info, "Title", nameof(PoliceName), true);
         }
 
         private void Bind()
@@ -199,6 +222,7 @@ namespace TurfWars
                 type.GetMethod(target, Members, null, arguments, null) ??
                 throw new MissingMethodException(type.FullName, target);
             var hook = new HarmonyMethod(Method(typeof(Battles), patch));
+            Trace("hook.install", detail: $"{type.Name}.{original} -> {patch}");
             HarmonyInstance.Patch(original, prefix: postfix ? null : hook, postfix: postfix ? hook : null);
             Trace("hook.ready", detail: $"{type.Name}.{original} -> {patch}");
         }
@@ -628,6 +652,11 @@ namespace TurfWars
 
         public override void OnUpdate()
         {
+            if (initializationPending)
+            {
+                InitializeBattles();
+                return;
+            }
             if (!ready) return;
             try { UpdateWarSchedule(); }
             catch (Exception ex) { ReportUpdateError("Falha no agendamento de guerras", ex); }
