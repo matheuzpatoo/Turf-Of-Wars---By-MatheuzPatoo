@@ -14,7 +14,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.23", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.24", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -35,6 +35,7 @@ namespace TurfWars
         private static Battle current, retreat;
         private static bool ready;
         private static float nextUpdateWarning;
+        private static int nextBattleId, nextNpcId;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
         private static readonly Dictionary<IntPtr, PoliceOfficer> testPolice = new Dictionary<IntPtr, PoliceOfficer>();
         private static float nextAftermath, nextPursuit, nextDistanceCleanup, nextExteriorCheck;
@@ -46,6 +47,10 @@ namespace TurfWars
         private sealed class Combatant
         {
             internal object Fighter;
+            internal int Id;
+            internal object Crew;
+            internal string LastState;
+            internal float NextSnapshot;
             internal Combatant Target;
             internal bool AmmoSet;
             internal Vector3 SpawnPoint, Origin;
@@ -63,6 +68,9 @@ namespace TurfWars
         private sealed class Battle
         {
             internal object Block, Defender, Attacker, Winner;
+            internal int Id;
+            internal float NextSummary;
+            internal int LastMapPhase = -1;
             internal Vector3 Corner;
             internal float NextCheck, PendingUntil, PreviousHealth = -1f, LastProgress;
             internal readonly Dictionary<IntPtr, PoliceOfficer> Police = new Dictionary<IntPtr, PoliceOfficer>();
@@ -77,6 +85,7 @@ namespace TurfWars
             mod = this;
             try
             {
+                Trace("mod.init", detail: "version=0.0.24");
                 Bind();
                 Patch(turf, "GangWar", nameof(BeforeGangWar));
                 Patch(turf, "StageNearest", nameof(AllowStaging));
@@ -104,8 +113,15 @@ namespace TurfWars
                     string hook = argument == typeof(Vector3) ? nameof(CheckWalkingPoint)
                         : argument == typeof(Transform) ? nameof(CheckWalkingTransform) : nameof(BlockTransitForGangsters);
                     HarmonyInstance.Patch(destination, prefix: new HarmonyMethod(Method(typeof(Battles), hook)));
+                    Trace("hook.ready", detail: $"{destination.DeclaringType.Name}.{destination} -> {hook}");
                 }
                 Patch(typeof(NPCHealth), "Die", nameof(DeathObserved));
+                Patch(typeof(NPCHealth), "TakeDamage", nameof(DamageObserved),
+                    arguments: new[] { typeof(float), typeof(bool) });
+                Patch(typeof(NPCHealth), "KnockOut", nameof(KnockoutObserved), arguments: Type.EmptyTypes);
+                Patch(typeof(NPC), "OnDestroy", nameof(DestructionObserved), arguments: Type.EmptyTypes);
+                Patch(typeof(Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon),
+                    "Shoot", nameof(ShotObserved), arguments: new[] { typeof(Vector3) });
                 Patch(info, "Colour", nameof(PoliceColour), true);
                 Patch(info, "Name", nameof(PoliceName), true);
                 Patch(info, "Title", nameof(PoliceName), true);
@@ -161,6 +177,33 @@ namespace TurfWars
                 throw new MissingMethodException(type.FullName, target);
             var hook = new HarmonyMethod(Method(typeof(Battles), patch));
             HarmonyInstance.Patch(original, prefix: postfix ? null : hook, postfix: postfix ? hook : null);
+            Trace("hook.ready", detail: $"{type.Name}.{original} -> {patch}");
+        }
+
+        private static void Trace(string action, Battle battle = null, Combatant unit = null, string detail = null)
+        {
+            battle ??= unit?.Encounter ?? current ?? retreat;
+            mod.LoggerInstance.Msg($"[TW-TRACE] t={Time.unscaledTime:F2} event={action} " +
+                $"battle={battle?.Id.ToString() ?? "-"} npc={unit?.Id.ToString() ?? "-"} {detail}");
+        }
+
+        private static string Point(Vector3 p) => $"({p.x:F2},{p.y:F2},{p.z:F2})";
+
+        private static void Observe(Combatant unit, string phaseName)
+        {
+            var npc = Native(unit);
+            var actor = go.GetValue(unit.Fighter) as GameObject;
+            var health = npc != null ? npc.Health : null;
+            var avatar = npc != null ? npc.Avatar : null;
+            string state = $"phase={phaseName} crew={unit.Crew} object={actor != null} active={actor != null && actor.activeInHierarchy} " +
+                $"native={npc != null} visible={npc != null && npc.isVisible} culled={avatar != null && avatar.IsCulled} " +
+                $"indoors={npc != null && npc.isInBuilding} dead={health != null && health.IsDead} knockedOut={health != null && health.IsKnockedOut} hp={(health != null ? health.Health : -1f):F1}";
+            bool changed = state != unit.LastState;
+            if (!changed && Time.unscaledTime < unit.NextSnapshot) return;
+            unit.LastState = state;
+            unit.NextSnapshot = Time.unscaledTime + 2f;
+            Trace(changed ? "npc.state.changed" : "npc.snapshot", unit: unit,
+                detail: state + (actor != null ? $" position={Point(actor.transform.position)} distance={SpectatorDistance(actor.transform.position):F1}" : ""));
         }
 
         private static bool AllowNormalCombat() => (current == null || current.Pending) && retreat == null;
@@ -169,37 +212,45 @@ namespace TurfWars
         private static bool AllowHide(object __0)
         {
             if (!(__0 is S1API.Entities.NPC candidate)) return true;
-            return !ProtectActor(candidate.gameObject);
+            return !ProtectActor(candidate.gameObject, "crew.hide_or_park");
         }
 
 
         private static bool AllowFighterHide(object __instance, bool __0) =>
-            __0 || !ProtectActor(go.GetValue(__instance) as GameObject);
+            __0 || !ProtectActor(go.GetValue(__instance) as GameObject, "fighter.hide");
 
         private static bool AllowDespawn(object __instance) =>
-            !ProtectActor(go.GetValue(__instance) as GameObject);
+            !ProtectActor(go.GetValue(__instance) as GameObject, "fighter.despawn");
 
         private static bool AllowNativeHide(NPC __instance, bool __0) =>
-            __0 || !ProtectActor(__instance.gameObject);
+            __0 || !ProtectActor(__instance.gameObject, "native.hide");
 
         private static bool AllowGoonDespawn(Il2CppScheduleOne.Cartel.CartelGoon __instance) =>
-            !ProtectActor(__instance.gameObject);
+            !ProtectActor(__instance.gameObject, "goon.despawn");
 
-        private static bool ProtectActor(GameObject target) =>
-            target != null && (aftermath.Any(unit => target == go.GetValue(unit.Fighter) as GameObject) ||
-                current != null && current.Attackers.Concat(current.Defenders)
-                    .Any(unit => target == go.GetValue(unit.Fighter) as GameObject));
+        private static bool ProtectActor(GameObject target, string action)
+        {
+            if (target == null) return false;
+            var unit = aftermath.FirstOrDefault(member => target == go.GetValue(member.Fighter) as GameObject)
+                ?? current?.Attackers.Concat(current.Defenders)
+                    .FirstOrDefault(member => target == go.GetValue(member.Fighter) as GameObject);
+            if (unit == null) return false;
+            Trace("npc.removal.blocked", unit: unit, detail: $"source={action} position={Point(target.transform.position)}");
+            return true;
+        }
 
         private static bool AllowRecruit(object __0, int __1)
         {
             if (aftermath.Count == 0) return true;
             var roster = Method(crews, "Of").Invoke(null, new[] { __0 }) as Array;
             if (roster == null || __1 < 0 || __1 >= roster.Length) return true;
-            return AllowHide(roster.GetValue(__1));
+            bool allowed = AllowHide(roster.GetValue(__1));
+            if (!allowed) Trace("npc.recruit.blocked", detail: $"crew={__0} slot={__1} reason=still_tracked");
+            return allowed;
         }
         private static void BeforeReset()
         {
-            Cancel();
+            Cancel("reset");
             ResetParticipants();
             RestorePolice(true);
             testPolice.Clear();
@@ -212,7 +263,12 @@ namespace TurfWars
 
         private static bool StartGangWar(bool test)
         {
-            if (current != null || retreat != null) return false;
+            Trace("battle.request", detail: $"manual={test}");
+            if (current != null || retreat != null)
+            {
+                Trace("battle.request.rejected", detail: "reason=active_or_retreat");
+                return false;
+            }
             string stage = phase.GetValue(null).ToString();
             if (stage != "None" && stage != "Staged") return true;
 
@@ -220,7 +276,7 @@ namespace TurfWars
             {
                 var owned = ((IList)blocks.GetValue(null)).Cast<object>()
                     .Where(x => Convert.ToInt32(owner.GetValue(x)) is >= 1 and <= 3).ToList();
-                if (owned.Count < 2) return false;
+                if (owned.Count < 2) { Trace("battle.request.rejected", detail: $"reason=territories count={owned.Count}"); return false; }
                 object target = test
                     ? owned.OrderBy(x => (float)near.Invoke(null, new[] { corner.GetValue(x) })).First()
                     : owned[Random.Range(0, owned.Count)];
@@ -230,18 +286,21 @@ namespace TurfWars
                 var rivals = new[] { "Benzies", "LosRojos", "BlueTide" }
                     .Where(x => x != "Benzies" || (bool)benziesAround.GetValue(null))
                     .Select(x => Enum.Parse(crewId, x)).Where(x => !Equals(x, defender)).ToArray();
-                if (rivals.Length == 0) return false;
+                if (rivals.Length == 0) { Trace("battle.request.rejected", detail: "reason=no_rival"); return false; }
                 var battle = new Battle {
-                    Block = target, Defender = defender, Attacker = rivals[Random.Range(0, rivals.Length)],
+                    Id = ++nextBattleId, Block = target, Defender = defender, Attacker = rivals[Random.Range(0, rivals.Length)],
                     Corner = (Vector3)corner.GetValue(target)
                 };
-                if ((float)near.Invoke(null, new object[] { battle.Corner }) > VisibleRange)
+                float distance = (float)near.Invoke(null, new object[] { battle.Corner });
+                Trace("battle.selected", battle, detail: $"territory={blockName.GetValue(target)} defender={defender} attacker={battle.Attacker} centre={Point(battle.Corner)} distance={distance:F1}");
+                if (distance > VisibleRange)
                 {
                     if (!test && !ReferenceEquals(target, activeBlock.GetValue(null)))
                     {
                         battle.Pending = true;
                         battle.PendingUntil = Time.unscaledTime + PendingSeconds;
                         current = battle;
+                        Trace("battle.pending", battle, detail: $"deadline={battle.PendingUntil:F2}");
                         ApplyMapColour();
                     }
                     return false;
@@ -253,8 +312,8 @@ namespace TurfWars
             }
             catch (Exception ex)
             {
-                Cancel();
-                mod.LoggerInstance.Warning("Falha ao iniciar disputa visível: " + ex.GetBaseException().Message);
+                Cancel("start_exception");
+                mod.LoggerInstance.Warning("Falha ao iniciar disputa visível: " + ex);
                 return true;
             }
         }
@@ -268,6 +327,7 @@ namespace TurfWars
             current = battle;
             battle.Pending = false;
             int defendersWanted = Random.Range(2, 7), attackersWanted = Random.Range(2, 7);
+            Trace("battle.plan", battle, detail: $"wanted_defenders={defendersWanted} wanted_attackers={attackersWanted}");
             var rivals = new[] { battle.Attacker }.Concat(new[] { "Benzies", "LosRojos", "BlueTide" }
                 .Where(name => name != "Benzies" || (bool)benziesAround.GetValue(null))
                 .Select(name => Enum.Parse(crewId, name)))
@@ -285,6 +345,7 @@ namespace TurfWars
                     var left = PlanSpawns(defendersWanted, battle.Corner, -axis, occupied);
                     var right = left.Count < 2 ? new List<Vector3>() :
                         PlanSpawns(attackersWanted, battle.Corner, axis, occupied);
+                    Trace("spawn.layout", battle, detail: $"rival={rival} attempt={attempt + 1} defenders={left.Count} attackers={right.Count}");
                     if (left.Count >= 2 && right.Count >= 2 &&
                         left.Count + right.Count > defenders.Count + attackers.Count)
                     {
@@ -298,16 +359,17 @@ namespace TurfWars
                 Spawn(battle.Attackers, battle.Attacker, attackers);
                 if (battle.Defenders.Count >= 2 && battle.Attackers.Count >= 2)
                 {
+                    Trace("battle.started", battle, detail: $"defenders={battle.Defenders.Count} attackers={battle.Attackers.Count}");
                     battle.NextCheck = Time.time;
                     battle.LastProgress = Time.time;
                     return true;
                 }
-                Cancel();
+                Cancel("insufficient_recruits");
                 battle.Defenders.Clear();
                 battle.Attackers.Clear();
                 current = battle;
             }
-            Cancel();
+            Cancel("no_usable_lineup");
             return false;
         }
 
@@ -324,11 +386,13 @@ namespace TurfWars
 
         internal static string JumpToNoon()
         {
+            Trace("cheats.request", detail: $"action={System.Reflection.MethodBase.GetCurrentMethod().Name}");
             string blocked = CheckHost();
-            if (blocked != null) return blocked;
+            if (blocked != null) { Trace("cheats.rejected", detail: blocked); return blocked; }
             try
             {
                 S1API.GameTime.TimeManager.SetTime(1200);
+                Trace("cheats.time.changed", detail: "time=12:00");
                 return "Hora ajustada para 12:00. A disputa diária segue a chance normal.";
             }
             catch (Exception ex)
@@ -340,8 +404,9 @@ namespace TurfWars
 
         internal static string TestNearby()
         {
+            Trace("cheats.request", detail: $"action={System.Reflection.MethodBase.GetCurrentMethod().Name}");
             string blocked = CheckHost();
-            if (blocked != null) return blocked;
+            if (blocked != null) { Trace("cheats.rejected", detail: blocked); return blocked; }
             if (current != null && !current.Pending) return "Já existe uma batalha acontecendo.";
             if (retreat != null) return "Os sobreviventes ainda estão fugindo. Aguarde ou use Encerrar teste.";
             if (!CanStartNear()) return "Aproxime-se de um território rival. É preciso haver pelo menos dois territórios de NPCs.";
@@ -378,21 +443,26 @@ namespace TurfWars
             {
                 if (side.Count == positions.Count) break;
                 var placement = positions[side.Count];
+                Trace("npc.recruit.request", detail: $"crew={crew} slot={slot} position={Point(placement)}");
                 object unit = recruit.Invoke(null, new[] { crew, (object)slot });
-                if (unit == null) continue;
-                var member = new Combatant { Fighter = unit, SpawnPoint = placement, LastPosition = placement, LastOutside = placement, LastShotAt = Time.time };
+                if (unit == null) { Trace("npc.recruit.unavailable", detail: $"crew={crew} slot={slot}"); continue; }
+                var member = new Combatant { Id = ++nextNpcId, Crew = crew, Encounter = current, Fighter = unit, SpawnPoint = placement, LastPosition = placement, LastOutside = placement, LastShotAt = Time.time };
                 var health = Native(member)?.Health;
                 if (health != null) member.HealthPointer = health.Pointer;
                 side.Add(member);
+                Trace("npc.recruited", unit: member, detail: $"crew={crew} slot={slot} health_ptr={member.HealthPointer} source={(own.GetValue(unit) == null ? "goon_pool" : "roster")}");
                 Method(fighter, "WarpTo").Invoke(unit, new object[] { placement });
                 Method(fighter, "Show").Invoke(unit, new object[] { true });
+                Trace("npc.spawned", unit: member, detail: $"requested={Point(placement)}");
+                Observe(member, "spawn");
                 if (!IsUp(member) || Native(member) == null)
                 {
                     side.RemoveAt(side.Count - 1);
-                    Release(member);
+                    Release(member, "spawn_unusable");
                     continue;
                 }
                 string selectedWeapon = weapons[Random.Range(0, weapons.Length)];
+                Trace("npc.weapon.selected", unit: member, detail: $"weapon={selectedWeapon}");
                 weapon.SetValue(unit, selectedWeapon);
                 ReconcileWeaponInventory(member, selectedWeapon);
                 ArmParticipant(member);
@@ -449,10 +519,10 @@ namespace TurfWars
 
                 if (battle.Pending)
                 {
-                    if (!Equals(owner.GetValue(battle.Block), battle.Defender)) Cancel();
+                    if (!Equals(owner.GetValue(battle.Block), battle.Defender)) Cancel("pending_owner_changed");
                     else if (Time.unscaledTime >= battle.PendingUntil)
                     {
-                        Cancel();
+                        Cancel("pending_expired");
                         Claim(battle);
                     }
                     else if ((float)near.Invoke(null, new object[] { battle.Corner }) <= VisibleRange &&
@@ -467,6 +537,7 @@ namespace TurfWars
                 var participants = battle.Defenders.Concat(battle.Attackers).ToArray();
                 foreach (var unit in participants)
                 {
+                    Observe(unit, "combat");
                     IsDead(unit);
                     KeepParticipantVisible(unit);
                 }
@@ -476,6 +547,11 @@ namespace TurfWars
                 bool defendersEliminated = battle.Defenders.All(IsDead);
                 bool attackersEliminated = battle.Attackers.All(IsDead);
                 var police = battle.Police.Values.Where(PoliceUp).ToList();
+                if (Time.unscaledTime >= battle.NextSummary)
+                {
+                    battle.NextSummary = Time.unscaledTime + 2f;
+                    Trace("battle.snapshot", battle, detail: $"attackers_up={attackers.Count} defenders_up={defenders.Count} police_up={police.Count} attackers_eliminated={attackersEliminated} defenders_eliminated={defendersEliminated}");
+                }
                 var attackerCanTake = defendersEliminated && attackers.Count > 0;
                 var policeCanTake = police.Count > 0 && defendersEliminated && attackersEliminated;
                 if (policeCanTake || attackerCanTake || attackersEliminated ||
@@ -483,6 +559,7 @@ namespace TurfWars
                 {
                     battle.Winner = policeCanTake ? Enum.ToObject(crewId, PoliceOwner) :
                         attackerCanTake ? battle.Attacker : null;
+                    Trace("battle.result", battle, detail: $"winner={battle.Winner ?? battle.Defender} attacker_can_take={attackerCanTake} police_can_take={policeCanTake}");
                     Finish(battle);
                     return;
                 }
@@ -496,6 +573,7 @@ namespace TurfWars
                 }
                 if (Time.time - battle.LastProgress >= 45f)
                 {
+                    Trace("battle.retarget.stalled", battle, detail: $"health_total={healthTotal:F1}");
                     foreach (var unit in defenders.Concat(attackers))
                     {
                         unit.NextMove = 0;
@@ -517,6 +595,7 @@ namespace TurfWars
         {
             if (Time.unscaledTime < nextUpdateWarning) return;
             nextUpdateWarning = Time.unscaledTime + 5f;
+            Trace("update.exception", detail: $"{context}: {error}");
             mod.LoggerInstance.Warning(context + ": " + error);
         }
 
@@ -533,17 +612,20 @@ namespace TurfWars
         private static bool Move(Combatant unit, Vector3 destination, bool fighting)
         {
             var npc = Native(unit);
-            if (npc == null || npc.Movement == null) return false;
+            if (npc == null || npc.Movement == null) { Trace("move.rejected", unit: unit, detail: "reason=no_movement"); return false; }
             var encounter = current;
             bool confined = encounter != null && !encounter.Pending && !unit.Retreating &&
                 (encounter.Defenders.Contains(unit) || encounter.Attackers.Contains(unit));
             if (confined) destination = ClampToFight(encounter.Corner, destination);
             object[] args = {destination, 3f, Vector3.zero};
-            if (!(bool)navPoint.Invoke(null, args)) return false;
+            if (!(bool)navPoint.Invoke(null, args)) { Trace("move.rejected", unit: unit, detail: $"reason=no_navmesh destination={Point(destination)}"); return false; }
             var point = (Vector3)args[2];
             if (confined && (FlatDistanceSquared(point, encounter.Corner) > CombatRadius * CombatRadius ||
-                !OutsidePath(npc.transform.position, point, encounter.Corner))) return false;
-            if (!confined && !OutsidePath(npc.transform.position, point, null)) return false;
+                !OutsidePath(npc.transform.position, point, encounter.Corner)))
+            { Trace("move.rejected", unit: unit, detail: $"reason=confined_or_indoor_path destination={Point(point)}"); return false; }
+            if (!confined && !OutsidePath(npc.transform.position, point, null))
+            { Trace("move.rejected", unit: unit, detail: $"reason=no_outdoor_path destination={Point(point)}"); return false; }
+            Trace("move.ordered", unit: unit, detail: $"from={Point(npc.transform.position)} to={Point(point)} combat={fighting} retreat={unit.Retreating}");
             if (fighting && npc.Behaviour?.CombatBehaviour != null)
                 npc.Behaviour.CombatBehaviour.SetDestination(point, false, 1.4f);
             else
@@ -567,6 +649,7 @@ namespace TurfWars
                 (player.transform.position - position).sqrMagnitude > range * range ||
                 !ClearShot(position, player.transform.position)) return false;
             if (unit.PlayerTarget == null || unit.PlayerTarget != player)
+                Trace("npc.target.player", unit: unit, detail: $"position={Point(player.transform.position)}");
                 attackPlayer.Invoke(unit.Fighter, new object[] {player});
             unit.Target = null;
             unit.PlayerTarget = player;
@@ -619,6 +702,7 @@ namespace TurfWars
                         unit.Target = null;
                         unit.PlayerTarget = null;
                         unit.PoliceTarget = officer.Pointer;
+                        Trace("npc.target.police", unit: unit, detail: $"cop={officer.Pointer}");
                         attackObject.Invoke(unit.Fighter, new object[] { officer.gameObject });
                     }
                     continue;
@@ -630,7 +714,10 @@ namespace TurfWars
                 if (visible)
                 {
                     if (unit.Target != target.Unit || unit.PlayerTarget != null)
+                    {
+                        Trace("npc.target.rival", unit: unit, detail: $"target={target.Unit.Id}");
                         attack.Invoke(unit.Fighter, new[] {target.Unit.Fighter});
+                    }
                     KeepFiring(unit, target.Unit, firearm, position, target.Body.transform.position);
                     unit.Target = target.Unit;
                     unit.PlayerTarget = null;
@@ -640,6 +727,7 @@ namespace TurfWars
                         var health = Native(target.Unit)?.Health;
                         if (health != null && !health.IsDead)
                         {
+                            Trace("npc.weapon.shot.finish", unit: unit, detail: $"target={target.Unit.Id} ammo={firearm.currentAmmo}");
                             firearm.Shoot(target.Body.transform.position + Vector3.up * 0.35f);
                             health.TakeDamage(Mathf.Max(1f, firearm.Damage), true);
                         }
@@ -660,6 +748,7 @@ namespace TurfWars
 
         private static void Finish(Battle battle)
         {
+            Trace("battle.retreat.started", battle);
             current = null;
             retreat = battle;
             copsRelease?.Invoke(null, null);
@@ -674,6 +763,8 @@ namespace TurfWars
                 unit.Encounter = battle;
                 unit.RemoveAfter = Time.unscaledTime + 6f;
                 aftermath.Add(unit);
+                Trace(unit.Retreating ? "npc.retreat.started" : "npc.body.retained", unit: unit,
+                    detail: $"distance_limit={CleanupDistance} earliest_cleanup={unit.RemoveAfter:F2}");
             }
         }
 
@@ -684,20 +775,25 @@ namespace TurfWars
             for (int i = aftermath.Count - 1; i >= 0; i--)
             {
                 var unit = aftermath[i];
-                if (!(go.GetValue(unit.Fighter) is GameObject body) || body == null ||
+                var body = go.GetValue(unit.Fighter) as GameObject;
+                if (body == null ||
                     (Time.unscaledTime >= unit.RemoveAfter && !PoliceInPursuit(unit) &&
                      SpectatorDistance(body.transform.position) > CleanupDistance &&
                      (unit.Retreating && IsUp(unit) || SpectatorDistance(unit.Origin) > CleanupDistance)))
                 {
+                    Trace("cleanup.eligible", unit: unit, detail: body == null ? "object_missing=true" :
+                        $"position={Point(body.transform.position)} player_distance={SpectatorDistance(body.transform.position):F1} origin_distance={SpectatorDistance(unit.Origin):F1}");
                     aftermath.RemoveAt(i);
-                    Release(unit);
+                    Release(unit, body == null ? "object_missing" : unit.Retreating && IsUp(unit) ? "survivor_out_of_range" : "body_out_of_range");
                     continue;
                 }
+                Observe(unit, unit.Retreating ? "retreat" : "body");
                 KeepParticipantVisible(unit);
                 if (!unit.Retreating) continue;
                 if (!IsUp(unit))
                 {
                     unit.Retreating = false;
+                    Trace("npc.retreat.incapacitated", unit: unit);
                     continue;
                 }
                 Vector3 position = body.transform.position;
@@ -729,6 +825,7 @@ namespace TurfWars
             if (retreat != null && !aftermath.Any(unit => unit.Encounter == retreat && unit.Retreating && IsUp(unit)))
             {
                 var completed = retreat;
+                Trace("battle.retreat.completed", completed);
                 retreat = null;
                 if (completed.Winner != null && Equals(owner.GetValue(completed.Block), completed.Defender))
                     Claim(completed, completed.Winner);
@@ -746,14 +843,18 @@ namespace TurfWars
                 npc.Avatar._visibilityRangeSqr = Mathf.Max(npc.Avatar._visibilityRangeSqr, 25600f);
             }
             if (!npc.isVisible)
+            {
+                Trace("npc.visibility.restore", unit: unit, detail: $"position={Point(npc.transform.position)}");
                 npc.SetVisible(true, (bool)Property(api, "IsHost").GetValue(null));
+            }
         }
 
         internal static string ResetTest()
         {
+            Trace("cheats.request", detail: $"action={System.Reflection.MethodBase.GetCurrentMethod().Name}");
             string blocked = CheckHost();
-            if (blocked != null) return blocked;
-            Cancel();
+            if (blocked != null) { Trace("cheats.rejected", detail: blocked); return blocked; }
+            Cancel("reset");
             ResetParticipants();
             int revived = RestorePolice(true);
             return $"Teste encerrado. Corpos recolhidos. Policiais restaurados: {revived}.";
@@ -808,6 +909,7 @@ namespace TurfWars
                 try
                 {
                     copsReleaseOfficer?.Invoke(null, new object[] { cop, false });
+                    Trace("police.restore", detail: $"cop={cop.Pointer} manual={all} position={Point(cop.transform.position)}");
                     cop.Health.Revive();
                     cop.Health.RestoreHealth();
                     foreach (var encounter in aftermath.Select(unit => unit.Encounter).Where(encounter => encounter != null).Distinct())
@@ -833,12 +935,65 @@ namespace TurfWars
             var battle = current;
             if (battle != null && !battle.Pending && EncounterOutOfRange(battle))
             {
-                Cancel();
+                Cancel("battle_out_of_range");
                 mod.LoggerInstance.Msg("Disputa recolhida porque todos os jogadores se afastaram.");
             }
             RestorePolice(false);
         }
 
+
+        private static IEnumerable<Combatant> ObservedParticipants() =>
+            current == null ? aftermath : current.Attackers.Concat(current.Defenders).Concat(aftermath);
+
+        private static void DamageObserved(NPCHealth __instance, float __0, bool __1) =>
+            ObserveHealthEvent(__instance, "npc.damage", $"amount={__0:F1} lethal={__1}");
+
+        private static void KnockoutObserved(NPCHealth __instance) =>
+            ObserveHealthEvent(__instance, "npc.knockout");
+
+        private static void ObserveHealthEvent(NPCHealth health, string action, string detail = null)
+        {
+            if (health == null || current == null && aftermath.Count == 0 && testPolice.Count == 0) return;
+            try
+            {
+                var unit = ObservedParticipants().FirstOrDefault(member => member.HealthPointer == health.Pointer);
+                if (unit != null)
+                    Trace(action, unit: unit, detail: $"hp_before={health.Health:F1} {detail}");
+                else
+                {
+                    var cop = testPolice.Values.FirstOrDefault(officer => officer != null && officer.Health == health);
+                    if (cop != null)
+                        Trace(action.Replace("npc.", "police."), detail: $"cop={cop.Pointer} hp_before={health.Health:F1} {detail}");
+                }
+            }
+            catch (Exception ex) { ReportUpdateError("Falha no rastreamento de saúde", ex); }
+        }
+
+        private static void DestructionObserved(NPC __instance)
+        {
+            if (current == null && aftermath.Count == 0) return;
+            try
+            {
+                var unit = ObservedParticipants().FirstOrDefault(member =>
+                    go.GetValue(member.Fighter) as GameObject == __instance.gameObject);
+                if (unit != null) Trace("npc.native.destroy", unit: unit, detail: $"object={__instance.Pointer}");
+            }
+            catch (Exception ex) { ReportUpdateError("Falha no rastreamento de destruição", ex); }
+        }
+
+        private static void ShotObserved(Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon __instance,
+            Vector3 __0)
+        {
+            if (current == null && aftermath.Count == 0) return;
+            try
+            {
+                var unit = ObservedParticipants().FirstOrDefault(member =>
+                    gun.GetValue(member.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon == __instance);
+                if (unit != null)
+                    Trace("npc.native.shot", unit: unit, detail: $"aim={Point(__0)} ammo_before={__instance.currentAmmo}");
+            }
+            catch (Exception ex) { ReportUpdateError("Falha no rastreamento de disparo", ex); }
+        }
 
         private static void DeathObserved(NPCHealth __instance)
         {
@@ -852,6 +1007,7 @@ namespace TurfWars
                 {
                     var health = Native(unit)?.Health;
                     if (unit.HealthPointer != __instance.Pointer && (health == null || health.Pointer != __instance.Pointer)) continue;
+                    Trace("npc.death", unit: unit, detail: $"health_ptr={__instance.Pointer}");
                     unit.Dead = true;
                     break;
                 }
@@ -872,6 +1028,8 @@ namespace TurfWars
             {
                 var officer = Field(entry.Value.GetType(), "Cop").GetValue(entry.Value) as PoliceOfficer;
                 if (officer == null) continue;
+                if (!battle.Police.ContainsKey(officer.Pointer))
+                    Trace("police.joined", battle, detail: $"cop={officer.Pointer} position={Point(officer.transform.position)}");
                 battle.Police[officer.Pointer] = officer;
                 testPolice[officer.Pointer] = officer;
             }
@@ -900,6 +1058,7 @@ namespace TurfWars
         private static void Claim(Battle battle, object winner = null)
         {
             winner ??= battle.Attacker;
+            Trace("territory.claim", battle, detail: $"territory={blockName.GetValue(battle.Block)} previous={owner.GetValue(battle.Block)} winner={winner}");
             setOwner.Invoke(null, new[] { battle.Block, winner });
             var name = crewName.Invoke(null, new[] { winner });
             var territory = blockName.GetValue(battle.Block);
@@ -909,19 +1068,22 @@ namespace TurfWars
                 english ? $"{name} took control of {territory}." : $"{name} assumiu o controle de {territory}." });
         }
 
-        private static void Cancel()
+        private static void Cancel(string reason)
         {
             var battle = current;
             current = null;
             copsRelease?.Invoke(null, null);
             if (battle == null) return;
-            foreach (var unit in battle.Attackers.Concat(battle.Defenders)) Release(unit);
+            Trace("battle.cancel", battle, detail: $"reason={reason}");
+            foreach (var unit in battle.Attackers.Concat(battle.Defenders)) Release(unit, reason);
         }
 
-        private static void Release(Combatant unit)
+        private static void Release(Combatant unit, string reason)
         {
+            Trace("npc.release", unit: unit, detail: $"reason={reason}");
             try
             {
+                Observe(unit, "release.before");
                 standDown.Invoke(unit.Fighter, null);
                 var npc = Native(unit);
                 if (npc != null && npc.Movement != null)
@@ -936,9 +1098,12 @@ namespace TurfWars
                     Method(fighter, "Show").Invoke(unit.Fighter, new object[] { false });
                     if (npc != null && npc.Health != null)
                     {
-                        if (npc.Health.IsDead || npc.Health.IsKnockedOut) npc.Health.Revive();
+                        bool revive = npc.Health.IsDead || npc.Health.IsKnockedOut;
+                        Trace("npc.health.reset", unit: unit, detail: $"revive={revive} hp_before={npc.Health.Health:F1}");
+                        if (revive) npc.Health.Revive();
                         npc.Health.RestoreHealth();
                     }
+                    Trace("npc.despawn.request", unit: unit, detail: $"reason={reason}");
                     despawn.Invoke(unit.Fighter, null);
                 }
                 else
@@ -946,14 +1111,19 @@ namespace TurfWars
                     Method(fighter, "Show").Invoke(unit.Fighter, new object[] { false });
                     if (npc != null && npc.Health != null)
                     {
-                        if (npc.Health.IsDead || npc.Health.IsKnockedOut) npc.Health.Revive();
+                        bool revive = npc.Health.IsDead || npc.Health.IsKnockedOut;
+                        Trace("npc.health.reset", unit: unit, detail: $"revive={revive} hp_before={npc.Health.Health:F1}");
+                        if (revive) npc.Health.Revive();
                         npc.Health.RestoreHealth();
                     }
+                    Trace("npc.park.request", unit: unit, detail: $"reason={reason}");
                     hide.Invoke(null, new[] { owned });
                 }
+                Observe(unit, "release.after");
             }
             catch (Exception ex)
             {
+                Trace("npc.release.error", unit: unit, detail: ex.ToString());
                 mod.LoggerInstance.Warning("Falha ao liberar NPC: " + ex.GetBaseException().Message);
             }
         }
@@ -970,7 +1140,11 @@ namespace TurfWars
                 unit.FollowSince = -1f;
                 return false;
             }
-            if (unit.FollowSince < 0f) unit.FollowSince = Time.time;
+            if (unit.FollowSince < 0f)
+            {
+                unit.FollowSince = Time.time;
+                Trace("npc.player.detected", unit: unit, detail: $"range={range:F1}");
+            }
             if (Time.time - unit.FollowSince >= 4f) return DetectPlayer(unit, position, range);
             if (Time.time >= unit.NextMove)
             {
@@ -1008,16 +1182,22 @@ namespace TurfWars
                 combat.SetTargetAndEnable_Server(rival.NetworkObject);
             }
             if (firearm == null) return;
-            if (firearm.currentAmmo < unit.LastAmmo) unit.LastShotAt = Time.time;
+            if (firearm.currentAmmo < unit.LastAmmo)
+            {
+                Trace("npc.weapon.ammo.used", unit: unit, detail: $"target={target.Id} ammo={unit.LastAmmo}->{firearm.currentAmmo}");
+                unit.LastShotAt = Time.time;
+            }
             unit.LastAmmo = firearm.currentAmmo;
             if (Time.time - unit.LastShotAt >= 4f && firearm.currentAmmo <= 0 && !firearm.isReloading)
             {
+                Trace("npc.weapon.reload", unit: unit, detail: $"ammo={firearm.currentAmmo}");
                 firearm.StartCoroutine(firearm.Reload());
                 unit.LastShotAt = Time.time;
                 return;
             }
             if (Time.time - unit.LastShotAt < 4f || (to - from).sqrMagnitude > 625f ||
                 !ClearShot(from, to) || !firearm.CanShoot()) return;
+            Trace("npc.weapon.shot.fallback", unit: unit, detail: $"target={target.Id} ammo={firearm.currentAmmo}");
             firearm.Shoot(to + Vector3.up * (IsUp(target) ? 1.2f : 0.35f));
             unit.LastAmmo = firearm.currentAmmo;
             unit.LastShotAt = Time.time;
@@ -1045,14 +1225,21 @@ namespace TurfWars
                     }
                     if (living.Count == 0)
                     {
-                        if (encounter.PursuitTargets.Remove(cop.Pointer)) copsReleaseOfficer.Invoke(null, new object[] {cop, false});
+                        if (encounter.PursuitTargets.Remove(cop.Pointer))
+                        {
+                            Trace("police.pursuit.ended", encounter, detail: $"cop={cop.Pointer} reason=no_survivors");
+                            copsReleaseOfficer.Invoke(null, new object[] {cop, false});
+                        }
                         continue;
                     }
                     if (encounter.PursuitTargets.TryGetValue(cop.Pointer, out var existing) &&
                         living.Any(candidate => candidate.Unit == existing) && cop.Behaviour?.CombatBehaviour?.Active == true) continue;
                     var suspect = living.OrderBy(x => (x.Body.transform.position - cop.transform.position).sqrMagnitude).First().Unit;
                     if ((bool)copsEngage.Invoke(null, new[] {(object)cop, suspect.Fighter}))
+                    {
+                        Trace("police.pursuit.started", encounter, suspect, $"cop={cop.Pointer}");
                         encounter.PursuitTargets[cop.Pointer] = suspect;
+                    }
                 }
             }
         }
@@ -1072,7 +1259,7 @@ namespace TurfWars
                 ReleasePursuit(encounter);
             var remaining = aftermath.ToArray();
             aftermath.Clear();
-            foreach (var unit in remaining) Release(unit);
+            foreach (var unit in remaining) Release(unit, "reset_aftermath");
         }
 
 
@@ -1100,7 +1287,11 @@ namespace TurfWars
         {
             var previous = equipping;
             equipping = Native(unit);
-            try { Method(fighter, "Arm").Invoke(unit.Fighter, null); }
+            try
+            {
+                Trace("npc.weapon.equip", unit: unit, detail: $"weapon={weapon.GetValue(unit.Fighter)}");
+                Method(fighter, "Arm").Invoke(unit.Fighter, null);
+            }
             finally { equipping = previous; }
         }
 
@@ -1229,6 +1420,7 @@ namespace TurfWars
                     unit.LastOutside = position;
                     continue;
                 }
+                Trace("npc.exterior.correct", unit: unit, detail: $"position={Point(position)} indoors={npc.isInBuilding} last_outside={Point(unit.LastOutside)}");
                 npc.Movement?.Stop();
                 standDown.Invoke(unit.Fighter, null);
                 unit.Target = null;
@@ -1265,6 +1457,7 @@ namespace TurfWars
         {
             if (unit.DetourUntil <= Time.time && !unit.NeedsDetour)
             {
+                Trace("npc.detour.queued", unit: unit, detail: $"blocked={Point(blocked)}");
                 unit.NeedsDetour = true;
                 unit.BlockedDestination = blocked;
             }
@@ -1292,6 +1485,7 @@ namespace TurfWars
                     if (current != null && !unit.Retreating)
                         candidate = ClampToFight(current.Corner, candidate);
                     if (FlatDistanceSquared(position, candidate) < 9f || !Move(unit, candidate, false)) continue;
+                    Trace("npc.detour.started", unit: unit, detail: $"destination={Point(candidate)}");
                     unit.DetourUntil = Time.time + 2.5f;
                     return true;
                 }
@@ -1345,7 +1539,12 @@ namespace TurfWars
             }
             if (present) return;
             var item = Il2CppScheduleOne.Registry.GetItem(id)?.GetDefaultInstance();
-            if (item != null && inventory.CanItemFit(item)) inventory.InsertItem(item);
+            if (item != null && inventory.CanItemFit(item))
+            {
+                inventory.InsertItem(item);
+                Trace("npc.inventory.weapon.added", unit: unit, detail: $"item={id}");
+            }
+            else Trace("npc.inventory.weapon.unavailable", unit: unit, detail: $"item={id}");
         }
 
 
@@ -1370,7 +1569,13 @@ namespace TurfWars
             if (index < 0 || index >= pins.Count) return;
             var pin = ((Image, Image, Text, Image, Text))pins[index];
             if (pin.Item1 == null || pin.Item2 == null) return;
-            object crew = (int)(Time.unscaledTime * 2f) % 2 == 0 ? encounter.Defender : encounter.Attacker;
+            int mapPhase = (int)(Time.unscaledTime * 2f) % 2;
+            object crew = mapPhase == 0 ? encounter.Defender : encounter.Attacker;
+            if (encounter.LastMapPhase != mapPhase)
+            {
+                encounter.LastMapPhase = mapPhase;
+                Trace("map.flash", encounter, detail: $"territory_index={index} crew={crew}");
+            }
             var c = (Color)colour.Invoke(null, new[] { crew });
             pin.Item1.color = new Color(c.r, c.g, c.b, 0.38f);
             pin.Item2.color = new Color(c.r, c.g, c.b, 1f);
