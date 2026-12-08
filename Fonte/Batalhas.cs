@@ -17,7 +17,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Complemento de Batalhas", "0.0.37", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Complemento de Batalhas", "0.0.38", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -115,7 +115,7 @@ namespace TurfWars
         private void InitializeBattles()
         {
             initializationPending = false;
-            Trace("mod.init.save_loaded", detail: "version=0.0.37");
+            Trace("mod.init.save_loaded", detail: "version=0.0.38");
             try
             {
                 Bind();
@@ -586,16 +586,28 @@ namespace TurfWars
             string name = Convert.ToString(blockName.GetValue(nearest));
             string marker = FormattableString.Invariant(
                 $"marker={kind} territory={name} distance_m={Mathf.Sqrt(nearestSquared):F1} x={position.x:F2} y={position.y:F2} z={position.z:F2}");
-            Trace("cheats.position.marked", detail: marker, inferBattle: false);
+            bool saved = false;
+            try
+            {
+                var folder = Path.Combine(MelonEnvironment.UserDataDirectory, "TurfWars");
+                Directory.CreateDirectory(folder);
+                var file = Path.Combine(folder, "Marcacoes.txt");
+                File.AppendAllText(file, $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] {marker}{Environment.NewLine}");
+                saved = true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                mod.LoggerInstance.Warning("Não foi possível salvar Marcacoes.txt: " + ex.Message);
+            }
             try
             {
                 GUIUtility.systemCopyBuffer = marker;
-                return $"Copiado. Território mais próximo: {name}.";
+                return saved ? $"Salvo e copiado. Área: {name}." : $"Copiado. Falha ao salvar. Área: {name}.";
             }
             catch (Exception ex)
             {
                 mod.LoggerInstance.Warning("Não foi possível copiar a posição: " + ex.Message);
-                return $"Registrado no log. Território mais próximo: {name}.";
+                return saved ? $"Salvo em Marcacoes.txt. Área: {name}." : "Não foi possível salvar ou copiar a posição.";
             }
         }
         private static string CheckHost()
@@ -704,7 +716,7 @@ namespace TurfWars
             {
                 waitingForPlayerLogged = true;
                 OpenTraceFile();
-                Trace("mod.init.waiting_for_save", detail: "version=0.0.37");
+                Trace("mod.init.waiting_for_save", detail: "version=0.0.38");
             }
 
             if (Player.Local == null) return;

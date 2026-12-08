@@ -1,6 +1,6 @@
 # TurfWars - Complemento de Batalhas
 
-**Versão atual (`main`): 0.0.37 — Complemento de Batalhas.** Adiciona os marcadores de coordenadas ao Cheats.
+**Versão atual (`main`): 0.0.38 — Complemento de Batalhas.** Salva as marcações do Cheats em um arquivo próprio.
 
 Adições de MatheuzPatoo para o **TurfWars 1.4.4 IL2CPP** da Wood Studios, para Schedule I.
 
@@ -23,4 +23,4 @@ A [tradução PT-BR](https://github.com/matheuzpatoo/TurfWars-PT-BR) é opcional
 
 ## Marcar pontos de batalha
 
-No Cheats, use **Atacantes (coord.)**, **Defensores (coord.)** ou **Ponto de encontro (coord.)** no local desejado. Cada botão copia XYZ, o território mais próximo e a distância ao ponto do território. O mesmo registro aparece no log como `cheats.position.marked`.
+No Cheats, use **Atacantes (coord.)**, **Defensores (coord.)** ou **Ponto de encontro (coord.)** no local desejado. Cada botão copia XYZ, o território mais próximo e a distância ao ponto do território. Os registros novos ficam em `UserData\TurfWars\Marcacoes.txt` e são preservados entre sessões.
