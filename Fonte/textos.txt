@@ -1,0 +1,136 @@
+Turf Wars|Guerras de Territ�rio
+Your crew|Sua gangue
+your crew|sua gangue
+Map|Mapa
+List|Lista
+Rivals|Rivais
+Colours|Cores
+Back|Voltar
+Save|Salvar
+Cancel|Cancelar
+No name yet (you go by "You")|Sem nome por enquanto (voc� aparece como "Voc�")
+Load a save to see the streets.|Carregue um jogo salvo para ver as ruas.
+You hold|Voc� controla
+ hold| controla
+/6 blocks   -   $|/6 quarteir�es   -   $
+ a day| por dia
+</b></color>\n<size=13>Corner: |</b></color>\n<size=13>Ponto: 
+   Pays $|   Rende $
+/day</size>|/dia</size>
+\nTaken |\nConquistados 
+   Held off |   Defendidos 
+   Lost |   Perdidos 
+   Earned $|   Ganhos $
+RIVALS: who runs the most turf and moves the most product|RIVAIS: quem domina mais territ�rio e vende mais produto
+Nobody's on the board yet.|Ainda n�o h� ningu�m no ranking.
+</b>\n<size=13>Corners taken |</b>\n<size=13>Pontos conquistados 
+   Product moved |   Produto vendido 
+Play co-op with friends to see who runs the town.\nOn your own, this is your record.|Jogue em co-op com amigos para ver quem domina a cidade.\nNo modo solo, este � o seu recorde.
+Take blocks and hand over deals yourself to climb the board.|Conquiste quarteir�es e fa�a entregas pessoalmente para subir no ranking.
+Turf Wars isn't running.\n\nIt needs S1API (Bars fork) 3.2.3 or newer. Check MelonLoader/Latest.log for what went wrong.|O Turf Wars n�o est� em execu��o.\n\nEle precisa do S1API (fork do Bars) 3.2.3 ou superior. Consulte MelonLoader/Latest.log para ver o que aconteceu.
+Only the host can name the crew.|S� o anfitri�o pode dar um nome � gangue.
+Name your crew|D� um nome � sua gangue
+You run with |Sua gangue agora � 
+ now.| agora.
+Your crew goes by "You" again.|Sua gangue voltou a aparecer como "Voc�".
+Only the host can pick the crew's colours.|S� o anfitri�o pode escolher as cores da gangue.
+Colours set to |Cores alteradas para 
+ now. Colours: |. Cores: 
+NAME YOUR CREW|D� UM NOME � SUA GANGUE
+type a name|digite um nome
+   (leave it empty to just go by "You")|   (deixe em branco para aparecer como "Voc�")
+Colours: |Cores: 
+Enter saves, Esc cancels, arrows change colour|Enter salva, Esc cancela e as setas mudam a cor
+Gold|Dourado
+Orange|Laranja
+Purple|Roxo
+Pink|Rosa
+Teal|Verde-azulado
+White|Branco
+Silver|Prata
+Black|Preto
+You|Voc�
+you|voc�
+Friend|Aliado
+nobody|ningu�m
+Nobody|Ningu�m
+a Benzies lieutenant|um tenente dos Benzies
+Captain Kade|Capit�o Kade
+] Take |] Tome 
+] Claim |] Reivindique 
+ from | de 
+ run this corner (| controlam este ponto (
+). Walk up to them and press |). Aproxime-se e pressione 
+ to take it.| para tomar o ponto.
+ left this corner unguarded)| deixou este ponto desprotegido)
+Turf war|Guerra de territ�rio
+You're taking |Voc� est� tomando 
+. Expect backup.|. Prepare-se para os refor�os.
+ are hitting your | est�o atacando seu ponto em 
+ corner. Hold it!|. Defenda-o!
+Turf war in |Guerra de territ�rio em 
+ left| restantes
+, backup coming|, refor�os a caminho
+You went down. They keep the corner.|Voc� caiu. Eles mantiveram o ponto.
+You went down defending the corner.|Voc� caiu defendendo o ponto.
+You ran. They keep the corner.|Voc� fugiu. Eles mantiveram o ponto.
+You left your corner.|Voc� abandonou seu ponto.
+They held you off.|Eles impediram sua conquista.
+Backup|Refor�os
+ more of | refor�os da gangue 
+ are coming.| est�o chegando.
+ rolled up with | chegou com mais 
+ more. Their home turf.| aliados. Este � o territ�rio deles.
+ is yours| agora � seu
+ took it from | tomou o ponto de 
+ and their $| e levou $
+ stash. It pays $| do esconderijo. O ponto rende $
+ every morning.| toda manh�.
+taken from |tomado de 
+Kingpin|Chef�o
+You run|Voc� domina
+ run| domina
+ the whole town. Every block pays a quarter more.| a cidade inteira. Cada quarteir�o rende 25% a mais.
+Corner held|Ponto defendido
+You fought |Voc� expulsou 
+ off your | do seu ponto em 
+ corner.|.
+Turf defence|Defesa de territ�rio
+held against |defendido contra 
+Turf war lost|Guerra de territ�rio perdida
+ lost| perdido
+ took | tomou 
+Turf lost|Territ�rio perdido
+taken by |tomado por 
+Gang war|Guerra de gangues
+The Benzies have moved in and taken |Os Benzies avan�aram e tomaram 
+ and | e 
+Turf tribute|Renda do territ�rio
+ block(s)| quarteir�o(�es)
+Your |Seus 
+ block(s) paid $| quarteir�o(�es) renderam $
+ into the bank.| na sua conta.
+ pushed | expulsou 
+ out of | de 
+They're coming|Est�o chegando
+ are moving on your | est�o avan�ando sobre seu ponto em 
+ corner (| (
+). Get there within the hour!|). Chegue l� em at� uma hora!
+Quiet for now.|Tudo calmo por enquanto.
+Take a corner to start your empire.|Conquiste um ponto para come�ar seu imp�rio.
+ are hitting | est�o atacando 
+! Get there.|! V� at� l�.
+Word is |Dizem que 
+ want | querem recuperar 
+ back.|.
+ takes the lead with | assume a lideran�a com 
+ block| quarteir�o
+</color>     <color=#ff4433>!</color> they're coming|</color>     <color=#ff4433>!</color> est�o chegando
+Turf|Territ�rio
+ stash| - esconderijo
+Turf Wars couldn't start.\nIt needs S1API (Bars fork) 3.2.3 or newer. Details are in MelonLoader/Latest.log.|O Turf Wars n�o conseguiu iniciar.\nEle precisa do S1API (fork do Bars) 3.2.3 ou superior. Veja MelonLoader/Latest.log.
+Turf Wars loaded. Walk up to a crew's corner and press E to take it. Works on its own; with Fortify Your Base and Nightlife installed too, you get the full experience.|Turf Wars carregado. Aproxime-se do ponto de uma gangue e pressione E para tom�-lo. Funciona sozinho e tamb�m integra os mods Fortify Your Base e Nightlife.
+ crew back on the corner (| voltou a patrulhar o ponto (
+Crew name: |Nome da gangue: 
+Turf Wars couldn't start: |O Turf Wars n�o conseguiu iniciar: 
+. It needs MelonLoader 0.7 and S1API (Bars fork) 3.2.3 or newer.|. Ele precisa do MelonLoader 0.7 e do S1API (fork do Bars) 3.2.3 ou superior.
