@@ -14,7 +14,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.28", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.29", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -68,6 +68,9 @@ namespace TurfWars
             internal Vector3 RetreatHeading, RetreatWaypoint, RetreatLastPosition;
             internal Vector3? ExteriorHazard;
             internal readonly Queue<Vector3> RecentRetreatWaypoints = new Queue<Vector3>();
+            internal readonly List<Vector3> RetreatTrail = new List<Vector3>();
+            internal List<Vector3> SharedEscapeTrail;
+            internal int SharedEscapeIndex = -1;
         }
 
         private sealed class Battle
@@ -83,6 +86,7 @@ namespace TurfWars
             internal bool Pending;
             internal readonly List<Combatant> Defenders = new List<Combatant>();
             internal readonly List<Combatant> Attackers = new List<Combatant>();
+            internal readonly List<List<Vector3>> EscapeTrails = new List<List<Vector3>>();
         }
 
         public override void OnInitializeMelon()
@@ -90,7 +94,7 @@ namespace TurfWars
             mod = this;
             try
             {
-                Trace("mod.init", detail: "version=0.0.28");
+                Trace("mod.init", detail: "version=0.0.29");
                 Bind();
                 Patch(turf, "GangWar", nameof(BeforeGangWar));
                 Patch(turf, "StageNearest", nameof(AllowStaging));
@@ -863,11 +867,16 @@ namespace TurfWars
                 var body = go.GetValue(unit.Fighter) as GameObject;
                 if (body == null ||
                     (Time.unscaledTime >= unit.RemoveAfter && !PoliceInPursuit(unit) &&
-                     SpectatorDistance(body.transform.position) > CleanupDistance &&
-                     (unit.Retreating && IsUp(unit) || SpectatorDistance(unit.Origin) > CleanupDistance)))
+                     SpectatorDistance(body.transform.position) > CleanupDistance))
                 {
                     Trace("cleanup.eligible", unit: unit, detail: body == null ? "object_missing=true" :
                         $"position={Point(body.transform.position)} player_distance={SpectatorDistance(body.transform.position):F1} origin_distance={SpectatorDistance(unit.Origin):F1}");
+                    if (body != null && unit.Retreating && IsUp(unit) && unit.RetreatTrail.Count > 0)
+                    {
+                        var trail = new List<Vector3>(unit.RetreatTrail) { body.transform.position };
+                        unit.Encounter.EscapeTrails.Add(trail);
+                        Trace("npc.retreat.trail.shared", unit: unit, detail: $"points={trail.Count}");
+                    }
                     aftermath.RemoveAt(i);
                     Release(unit, body == null ? "object_missing" : unit.Retreating && IsUp(unit) ? "survivor_out_of_range" : "body_out_of_range");
                     continue;
@@ -897,6 +906,13 @@ namespace TurfWars
 
         private static void UpdateRetreatRoute(Combatant unit, Vector3 position)
         {
+            if (unit.RetreatTrail.Count == 0 ||
+                FlatDistanceSquared(position, unit.RetreatTrail[unit.RetreatTrail.Count - 1]) >= 49f)
+            {
+                if (unit.RetreatTrail.Count >= 64) unit.RetreatTrail.RemoveAt(0);
+                unit.RetreatTrail.Add(position);
+            }
+
             var observer = nearestPlayer.Invoke(null, new object[] { position }) as Player;
             var observerPosition = observer != null ? observer.transform.position : unit.Origin;
             bool followed = observer != null && FlatDistanceSquared(position, observerPosition) <= 17f * 17f &&
@@ -927,7 +943,12 @@ namespace TurfWars
                 if (!reached && Time.time - unit.RetreatLastProgress < 3f) return;
                 Trace(reached ? "npc.retreat.waypoint.reached" : "npc.retreat.waypoint.stalled", unit: unit,
                     detail: $"position={Point(position)} waypoint={Point(unit.RetreatWaypoint)}");
-                if (!reached) stalledWaypoint = unit.RetreatWaypoint;
+                if (!reached)
+                {
+                    stalledWaypoint = unit.RetreatWaypoint;
+                    unit.SharedEscapeTrail = null;
+                    unit.SharedEscapeIndex = -1;
+                }
                 unit.RecentRetreatWaypoints.Enqueue(unit.RetreatWaypoint);
                 if (unit.RecentRetreatWaypoints.Count > 6) unit.RecentRetreatWaypoints.Dequeue();
                 unit.HasRetreatWaypoint = false;
@@ -959,6 +980,7 @@ namespace TurfWars
             issuingRetreatMove = unit;
             try
             {
+                if (TrySharedEscape(unit, position)) return;
                 foreach (var candidate in candidates.OrderByDescending(point =>
                     SpectatorDistance(point) - baseDistance +
                     Vector3.Dot((point - position).normalized, heading) * 12f))
@@ -969,19 +991,55 @@ namespace TurfWars
                     if (FlatDistanceSquared(position, waypoint) < 16f ||
                         unit.RecentRetreatWaypoints.Any(visited => FlatDistanceSquared(waypoint, visited) < 36f) ||
                         !Move(unit, waypoint, false)) continue;
-                    unit.HasRetreatWaypoint = true;
-                    unit.RetreatWaypoint = waypoint;
-                    unit.RetreatLastPosition = position;
-                    unit.RetreatLastProgress = Time.time;
-                    unit.RetreatHeading = waypoint - position;
-                    unit.RetreatHeading.y = 0;
-                    unit.RetreatHeading.Normalize();
-                    Trace("npc.retreat.waypoint.ordered", unit: unit, detail: $"waypoint={Point(waypoint)}");
+                    RecordRetreatWaypoint(unit, position, waypoint, "local");
                     return;
                 }
             }
             finally { issuingRetreatMove = previous; }
             Trace("npc.retreat.waypoint.unavailable", unit: unit, detail: $"position={Point(position)}");
+        }
+
+        private static bool TrySharedEscape(Combatant unit, Vector3 position)
+        {
+            if (unit.SharedEscapeTrail != null &&
+                TryEscapeTrail(unit, position, unit.SharedEscapeTrail, unit.SharedEscapeIndex + 1))
+                return true;
+            var previous = unit.SharedEscapeTrail;
+            unit.SharedEscapeTrail = null;
+            unit.SharedEscapeIndex = -1;
+            foreach (var trail in unit.Encounter.EscapeTrails
+                .Where(trail => trail != previous)
+                .OrderByDescending(trail => SpectatorDistance(trail[trail.Count - 1])))
+                if (TryEscapeTrail(unit, position, trail, 0)) return true;
+            return false;
+        }
+
+        private static bool TryEscapeTrail(Combatant unit, Vector3 position, List<Vector3> trail, int firstIndex)
+        {
+            for (int i = trail.Count - 1; i >= firstIndex; i--)
+            {
+                Vector3 point = trail[i];
+                if (FlatDistanceSquared(position, point) < 16f ||
+                    unit.RecentRetreatWaypoints.Any(visited => FlatDistanceSquared(point, visited) < 9f) ||
+                    !Move(unit, point, false)) continue;
+                unit.SharedEscapeTrail = trail;
+                unit.SharedEscapeIndex = i;
+                RecordRetreatWaypoint(unit, position, point, "shared");
+                return true;
+            }
+            return false;
+        }
+
+        private static void RecordRetreatWaypoint(Combatant unit, Vector3 position, Vector3 waypoint, string source)
+        {
+            unit.HasRetreatWaypoint = true;
+            unit.RetreatWaypoint = waypoint;
+            unit.RetreatLastPosition = position;
+            unit.RetreatLastProgress = Time.time;
+            unit.RetreatHeading = waypoint - position;
+            unit.RetreatHeading.y = 0;
+            unit.RetreatHeading.Normalize();
+            Trace("npc.retreat.waypoint.ordered", unit: unit, detail: $"waypoint={Point(waypoint)} source={source}");
         }
 
         private static void KeepParticipantVisible(Combatant unit)
