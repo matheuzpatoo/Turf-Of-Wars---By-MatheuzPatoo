@@ -11,16 +11,14 @@ using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Il2CppScheduleOne.DevUtilities;
+using Il2CppScheduleOne.Combat;
 using Il2CppScheduleOne.Map;
-using Il2CppScheduleOne.Vehicles;
-using Il2CppScheduleOne.Vehicles.AI;
-using Il2CppScheduleOne.Vehicles.Modification;
 using UnityEngine.AI;
 using Il2CppScheduleOne.Interaction;
 using Il2CppScheduleOne.NPCs.Behaviour;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.16", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.17", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -63,24 +61,13 @@ namespace TurfWars
             internal Vector3 LastPosition;
             internal GameObject WeaponDrop;
             internal bool Dropped, Collected;
-            internal ArrivalCar Ride;
+            internal Vector3 Station;
+            internal bool HasStation, AtStation;
         }
 
-        private enum Arrival { Combat, Defenders, Car, Driving, Disembarking }
-        private static readonly List<LandVehicle> parkedCars = new List<LandVehicle>();
-        private static readonly List<ArrivalCar> escapeCars = new List<ArrivalCar>();
+        private enum Arrival { Preparing, Approaching, Combat }
         private static float nextCivilianCheck;
         private static readonly HashSet<IntPtr> rosterMembers = new HashSet<IntPtr>();
-
-        private sealed class ArrivalCar
-        {
-            internal LandVehicle Vehicle;
-            internal Vector3 StartPoint;
-
-            internal bool Parked, Escaping, ControlledArrival, AgentWasEnabled;
-            internal float EscapeUntil, Clearance;
-            internal readonly List<Combatant> Passengers = new List<Combatant>();
-        }
 
         private sealed class Battle
         {
@@ -91,14 +78,9 @@ namespace TurfWars
             internal bool Pending;
             internal Arrival Arrival;
             internal float ArrivalDeadline, ArrivalCheck;
-            internal List<Vector3> VehicleRoute;
-            internal int Waypoint;
-            internal Vector3 VehiclePosition;
             internal int DefenderCount, AttackerCount;
-            internal Vector3 MeetingPoint;
             internal bool DefendersCalled, AttackersCalled, DefendersReinforced, AttackersReinforced;
             internal float NextReinforcement;
-            internal readonly List<ArrivalCar> Cars = new List<ArrivalCar>();
             internal readonly List<Combatant> Defenders = new List<Combatant>();
             internal readonly List<Combatant> Attackers = new List<Combatant>();
         }
@@ -114,6 +96,7 @@ namespace TurfWars
                 Patch(turf, "ParkIdle", nameof(AllowNormalCombat));
                 Patch(turf, "UpdateThreat", nameof(AllowNormalCombat));
                 Patch(turf, "Reset", nameof(BeforeReset));
+                Patch(typeof(CombatBehaviour), "SetDestination", nameof(AllowCombatReposition));
                 Patch(crews, "Hide", nameof(AllowHide));
                 Patch(crews, "Park", nameof(AllowHide));
                 Patch(turf, "Recruit", nameof(AllowRecruit));
@@ -203,7 +186,6 @@ namespace TurfWars
             foreach (var unit in remaining) Release(unit);
             foreach (var drop in drops) if (drop != null) UnityEngine.Object.Destroy(drop);
             drops.Clear();
-            ClearRearmostCars();
             phoneMap = null;
         }
 
@@ -258,36 +240,6 @@ namespace TurfWars
             }
         }
 
-        private static void ReleaseArrivalCars(Battle battle, bool park)
-        {
-            foreach (var car in battle.Cars)
-            {
-                if (car.Vehicle == null) continue;
-                foreach (var unit in car.Passengers)
-                {
-                    var npc = Native(unit);
-                    if (npc != null && npc.CurrentVehicle == car.Vehicle) npc.ExitVehicle();
-                }
-                car.Vehicle.Agent?.StopNavigating();
-                car.Vehicle.StopVehicle();
-                if (park && car.Parked) parkedCars.Add(car.Vehicle);
-                else car.Vehicle.DestroyVehicle();
-            }
-            battle.Cars.Clear();
-        }
-
-        private static void RemoveParkedCars(bool all)
-        {
-            for (int i = parkedCars.Count - 1; i >= 0; i--)
-            {
-                var car = parkedCars[i];
-                if (!all && car != null && SpectatorDistance(car.transform.position) <= 110f) continue;
-                if (car != null) car.DestroyVehicle();
-                parkedCars.RemoveAt(i);
-            }
-        }
-
-
         internal static string JumpToNoon()
         {
             string blocked = CheckHost();
@@ -313,7 +265,7 @@ namespace TurfWars
             if (current == null) StartGangWar(true);
             else if ((float)near.Invoke(null, new object[] { current.Corner }) <= VisibleRange) BeginCombat(current);
             else return "J� h� uma disputa marcada no mapa. Aproxime-se do territ�rio piscando.";
-            return current != null && !current.Pending ? "Encontro iniciado. Feche o celular para acompanhar a chegada."
+            return current != null && !current.Pending ? "Encontro iniciado. Feche o celular para ver as gangues correrem at� as posi��es."
                 : "A batalha n�o iniciou. Verifique se h� NPCs dispon�veis e se voc� j� est� em outro confronto.";
         }
 
@@ -398,7 +350,7 @@ namespace TurfWars
 
         public override void OnUpdate()
         {
-            try { UpdateEscapes(); UpdateAftermath(); UpdateDrops(); RemoveParkedCars(false); UpdateCivilians(); }
+            try { UpdateAftermath(); UpdateDrops(); UpdateCivilians(); }
             catch (Exception ex) { LoggerInstance.Warning("Falha na retirada: " + ex.GetBaseException().Message); }
             var battle = current;
             if (battle == null) return;
@@ -448,7 +400,7 @@ namespace TurfWars
                 if (policeCanTake || attackerCanTake || (attackersEliminated && police.Count == 0) ||
                     (defenders.Count == 0 && attackers.Count == 0))
                 {
-                    Finish(battle, attackerCanTake);
+                    Finish(battle);
                     return;
                 }
 
@@ -540,20 +492,7 @@ namespace TurfWars
                 var unit = allies[i];
                 var position = ((GameObject)go.GetValue(unit.Fighter)).transform.position;
                 EnsureVisible(unit);
-                var guard = Native(unit);
-                if (guard != null && (guard.isInBuilding || (bool)covered.Invoke(null, new object[] { position })))
-                {
-                    standDown.Invoke(unit.Fighter, null);
-                    unit.Target = null;
-                    unit.PlayerTarget = null;
-                    if (Time.time >= unit.NextMove)
-                    {
-                        unit.NextMove = Time.time + 1f;
-                        if (WalkPath(position, unit.SpawnPoint, out var outside))
-                            guard.Movement?.SetDestination(outside);
-                    }
-                    continue;
-                }
+                if (!HoldStation(unit)) continue;
                 unit.LastPosition = position;
                 var firearm = gun.GetValue(unit.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon;
                 if (!unit.AmmoSet && firearm != null)
@@ -606,28 +545,11 @@ namespace TurfWars
                     unit.Target = null;
                     unit.PlayerTarget = null;
                 }
-                if (Time.time < unit.NextMove) continue;
-                unit.NextMove = Time.time + Random.Range(2.2f, 4f);
-                var focus = targets[0];
-                Vector3 forward = focus.Body.transform.position - centre;
-                forward.y = 0;
-                if (forward.sqrMagnitude < 1f) continue;
-                forward.Normalize();
-                float offset = i == 0 ? 0f : (i % 2 == 0 ? -1f : 1f) * Mathf.Min(9f, 3f + i * 1.4f);
-                Vector3 flank = Vector3.Cross(Vector3.up, forward) * offset;
-                Vector3 destination = focus.Body.transform.position - forward * (IsUp(focus.Unit) ? 9f : 3f) + flank;
-                if ((position - centre).sqrMagnitude > 225f) destination = centre + forward * 3f + flank * 0.4f;
-                if (!Move(unit, destination, visible))
-                {
-                    Move(unit, position + forward * 6f + flank * 0.35f, visible);
-                }
             }
         }
 
-        private static void Finish(Battle battle, bool attackersWon = false)
+        private static void Finish(Battle battle)
         {
-            if (attackersWon) QueueWinningCars(battle);
-            ReleaseArrivalCars(battle, true);
             current = null;
             copsRelease?.Invoke(null, null);
             foreach (var unit in battle.Attackers.Concat(battle.Defenders))
@@ -657,7 +579,7 @@ namespace TurfWars
                     Release(unit);
                     continue;
                 }
-                if (unit.Ride != null || !unit.Retreating || !IsUp(unit)) continue;
+                if (!unit.Retreating || !IsUp(unit)) continue;
                 Vector3 position = body.transform.position;
                 EnsureVisible(unit);
                 if (DetectPlayer(unit, position, 17f)) continue;
@@ -831,7 +753,6 @@ namespace TurfWars
             current = null;
             copsRelease?.Invoke(null, null);
             if (battle == null) return;
-            ReleaseArrivalCars(battle, false);
             foreach (var unit in battle.Attackers.Concat(battle.Defenders)) Release(unit);
         }
 
@@ -871,92 +792,9 @@ namespace TurfWars
                 Method(fighter, "Show").Invoke(unit.Fighter, new object[] { true });
         }
 
-        private static void UpdateEscapes()
-        {
-            for (int i = escapeCars.Count - 1; i >= 0; i--)
-            {
-                var car = escapeCars[i];
-                bool tooFar = car.Vehicle != null && SpectatorDistance(car.Vehicle.transform.position) > 110f;
-                bool expired = Time.unscaledTime >= car.EscapeUntil;
-                if (car.Vehicle == null || tooFar || expired)
-                {
-                    foreach (var unit in car.Passengers)
-                    {
-                        var npc = Native(unit);
-                        if (npc != null && car.Vehicle != null && npc.CurrentVehicle == car.Vehicle) npc.ExitVehicle();
-                        unit.Ride = null;
-                        if (tooFar)
-                        {
-                            aftermath.Remove(unit);
-                            Release(unit);
-                        }
-                    }
-                    if (car.Vehicle != null) car.Vehicle.DestroyVehicle();
-                    escapeCars.RemoveAt(i);
-                    continue;
-                }
-                if (car.Escaping) continue;
-                var riders = car.Passengers.Where(IsUp).ToList();
-                if (riders.Count == 0) { car.EscapeUntil = Time.unscaledTime; continue; }
-                bool allAboard = true;
-                for (int index = 0; index < riders.Count; index++)
-                {
-                    var unit = riders[index];
-                    var npc = Native(unit);
-                    if (npc == null) { allAboard = false; continue; }
-                    if (npc.CurrentVehicle == car.Vehicle) continue;
-                    allAboard = false;
-                    if (DetectPlayer(unit, npc.transform.position, 17f)) continue;
-                    if (unit.PlayerTarget != null) { standDown.Invoke(unit.Fighter, null); unit.PlayerTarget = null; }
-                    Vector3 door = car.Vehicle.transform.position + car.Vehicle.transform.right * (index % 2 == 0 ? 2.4f : -2.4f);
-                    if (Time.time < unit.NextMove) continue;
-                    unit.NextMove = Time.time + 0.9f;
-                    if ((door - npc.transform.position).sqrMagnitude < 9f) npc.EnterVehicle(null, car.Vehicle);
-                    else Move(unit, door, false, true);
-                }
-                if (!allAboard) continue;
-                RestoreCarPhysics(car);
-                car.Vehicle.SetIsBraking(false);
-                car.Vehicle.StartVehicle();
-                car.Vehicle.Agent?.Navigate(car.StartPoint, new NavigationSettings {
-                    endAtRoad = true, ensureProximityToGraph = true, teleportToGraphIfCalculationFails = false
-                }, null);
-                car.Escaping = true;
-            }
-        }
-
-        private static void QueueWinningCars(Battle battle)
-        {
-            foreach (var car in battle.Cars.ToArray())
-            {
-                if (!car.Parked || car.Vehicle == null || !car.Passengers.Any(IsUp)) continue;
-                car.EscapeUntil = Time.unscaledTime + 35f;
-                foreach (var unit in car.Passengers.Where(IsUp)) unit.Ride = car;
-                battle.Cars.Remove(car);
-                escapeCars.Add(car);
-            }
-        }
-
-        private static void ClearRearmostCars()
-        {
-            foreach (var car in escapeCars)
-            {
-                foreach (var unit in car.Passengers)
-                {
-                    var npc = Native(unit);
-                    if (npc != null && car.Vehicle != null && npc.CurrentVehicle == car.Vehicle) npc.ExitVehicle();
-                    unit.Ride = null;
-                }
-                if (car.Vehicle != null) car.Vehicle.DestroyVehicle();
-            }
-            escapeCars.Clear();
-            RemoveParkedCars(true);
-        }
-
         private static void ClearTestObjects()
         {
             Cancel();
-            ClearRearmostCars();
             var units = aftermath.ToArray();
             aftermath.Clear();
             foreach (var unit in units) Release(unit);
@@ -1126,10 +964,26 @@ namespace TurfWars
                     if (direction.sqrMagnitude < 1f) direction = -Vector3.forward;
                     else direction.Normalize();
                 }
-                int before = side.Count;
+                var before = side.ToArray();
                 Spawn(side, defenders ? battle.Defender : battle.Attacker, battle.Corner + direction * 7f,
-                    direction, occupied, before + 2);
-                if (side.Count == before) continue;
+                    direction, occupied, before.Length + 2);
+                foreach (var extra in side.Except(before).ToArray())
+                {
+                    var opponent = (defenders ? battle.Attackers : battle.Defenders).FirstOrDefault(unit => unit.HasStation && IsUp(unit));
+                    var ally = before.FirstOrDefault(unit => unit.HasStation && IsUp(unit));
+                    if (opponent == null || ally == null ||
+                        !TrySpawnPoint(ally.Station, direction, occupied, ally.Station, 2f, 6f, out var station) ||
+                        !ClearShot(station, opponent.Station) || !WalkOutside(extra.SpawnPoint, station, out _))
+                    {
+                        side.Remove(extra);
+                        Release(extra);
+                        continue;
+                    }
+                    extra.Station = station;
+                    extra.HasStation = true;
+                    occupied.Add(station);
+                }
+                if (side.Count == before.Length) continue;
                 if (defenders) battle.DefendersReinforced = true;
                 else battle.AttackersReinforced = true;
                 notify.Invoke(null, new object[] { "TurfWars", English() ? "Gang reinforcements are arriving." : "Mais membros da gangue chegaram." });
@@ -1173,18 +1027,6 @@ namespace TurfWars
             }
             destination = end.position;
             return true;
-        }
-
-        private static void SetGangPaint(LandVehicle vehicle, object crew)
-        {
-            EVehicleColor paint = crew.ToString() switch
-            {
-                "Benzies" => EVehicleColor.DarkGreen,
-                "LosRojos" => EVehicleColor.Red,
-                "BlueTide" => EVehicleColor.DarkBlue,
-                _ => EVehicleColor.DarkGrey
-            };
-            vehicle.ApplyColor(paint);
         }
 
         private static void RestoreParticipant(Combatant unit)

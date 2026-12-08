@@ -29,7 +29,7 @@ O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em 
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
 
-### Batalhas visíveis entre gangues — 0.0.16
+### Batalhas visíveis entre gangues — 0.0.17
 
 - Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o marcador pisca por **10 segundos**. Se um jogador entrar no raio durante o aviso e houver posições livres para os NPCs, a disputa vira um confronto visível. Se ninguém chegar a tempo, a tomada é simulada.
 - Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas do jogo. O complemento procura posições livres e verifica a linha de visão antes de selecionar um alvo.
@@ -44,14 +44,13 @@ Policiais nas proximidades podem entrar na disputa. Se a polícia continuar de p
 
 O vencedor é registrado antes da retirada dos NPCs. Cada morte registrada pode deixar uma arma recolhível no chão. Ao pegar a arma, a unidade correspondente é descontada do inventário do corpo, quando presente. O objeto é removido quando todos os jogadores se afastam mais de **110 m**. Uma luta que passa 45 segundos sem mudança na vida dos combatentes termina sem conceder o ponto ao atacante.
 
-**Chegada das gangues.** Os defensores entram primeiro. Um carro percorre uma rota do jogo e os atacantes aparecem na saída do veículo quando ele para num ponto acessível. O confronto começa após o desembarque. Se não houver rota ou ponto de desembarque, a batalha é cancelada sem trocar a posse.
+**Chegada a pé.** Defensores e atacantes aparecem em pontos separados e correm por caminhos a céu aberto até as posições do confronto. Quando os dois lados chegam, começa o tiroteio. Cada NPC permanece na posição designada durante o combate. Se não houver caminhos externos acessíveis, o encontro é cancelado sem trocar a posse.
 
-**Retirada.** Se vencerem, os atacantes tentam correr de volta ao carro, embarcar e sair. Se o embarque falhar, tentam correr a pé. Os carros são verdes para Benzies, vermelhos para Los Rojos e azuis para Blue Tide. Durante o desembarque, os NPCs esperam a confirmação da saída do veículo antes de entrar em combate.
+**Retirada.** Os sobreviventes tentam fugir a pé após a disputa.
 
 **Reações dos NPCs.** Gangsters envolvidos tentam chamar membros da sua gangue em vez de ligar para a polícia. Civis próximos tentam fugir da disputa e de quem estiver com uma arma na mão.
 
 
-Na **0.0.16**, os NPCs usam pontos de encontro e caminhos externos. O carro acompanha a altura do pavimento, chega a até **3,5 m/s** e mantém a física estabilizada até a fuga.
 
 ### App Cheats — 0.0.6
 
@@ -60,7 +59,7 @@ Abra **Cheats** no celular do jogo.
 - **Ir para 12:00** ajusta o relógio para o horário da disputa diária. O sorteio continua com a chance normal.
 - **Testar batalha próxima** tenta iniciar um confronto no território rival mais próximo, sem esperar pelo sorteio. Aproxime-se a até 90 m de um território rival e feche o celular depois que o app confirmar o início.
 
-**Encerrar teste** interrompe a disputa sem mudar o dono do território, recolhe os NPCs, os carros e as armas no chão e restaura a vida dos policiais mortos ou nocauteados que participaram do teste. A direção da câmera não bloqueia a entrada de NPCs ou o surgimento do comboio. No co-op, os controles ficam disponíveis para o anfitrião.
+**Encerrar teste** interrompe a disputa sem mudar o dono do território, recolhe os NPCs e as armas no chão e restaura a vida dos policiais mortos ou nocauteados que participaram do teste. A direção da câmera não bloqueia a entrada dos NPCs. No co-op, os controles ficam disponíveis para o anfitrião.
 
 ## Instalação
 
