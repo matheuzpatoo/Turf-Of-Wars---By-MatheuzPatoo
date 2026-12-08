@@ -7,12 +7,14 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.AI;
+using Il2CppScheduleOne.Combat;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.18", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.19", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -46,7 +48,7 @@ namespace TurfWars
             internal Vector3 SpawnPoint, Origin;
             internal Player PlayerTarget;
             internal bool Dead, Retreating;
-            internal float NextMove, RemoveAfter, FollowSince = -1f, NextEngage, LastShotAt;
+            internal float NextMove, RemoveAfter, FollowSince = -1f, NextEngage, LastShotAt, NextArm;
             internal int LastAmmo = -1;
             internal Battle Encounter;
             internal IntPtr HealthPointer, PoliceTarget;
@@ -80,6 +82,9 @@ namespace TurfWars
                 Patch(crews, "Park", nameof(AllowHide));
                 Patch(turf, "Recruit", nameof(AllowRecruit));
                 Patch(map, "Fill", nameof(AfterMap), true);
+                Patch(typeof(CombatBehaviour), "ClearWeapon", nameof(KeepCombatWeapon));
+                Patch(typeof(CombatBehaviour), "SetWeaponRaised", nameof(KeepWeaponRaised));
+                Patch(typeof(CombatBehaviour), "SetDestination", nameof(LimitNativeDestination));
                 Patch(typeof(NPCHealth), "Die", nameof(DeathObserved));
                 Patch(info, "Colour", nameof(PoliceColour), true);
                 Patch(info, "Name", nameof(PoliceName), true);
@@ -301,8 +306,10 @@ namespace TurfWars
                 side.Add(member);
                 Method(fighter, "WarpTo").Invoke(unit, new object[] { placement });
                 Method(fighter, "Show").Invoke(unit, new object[] { true });
-                weapon.SetValue(unit, weapons[Random.Range(0, weapons.Length)]);
-                Method(fighter, "Arm").Invoke(unit, null);
+                string selectedWeapon = weapons[Random.Range(0, weapons.Length)];
+                weapon.SetValue(unit, selectedWeapon);
+                ReconcileWeaponInventory(member, selectedWeapon);
+                ArmParticipant(member);
             }
         }
 
@@ -431,9 +438,15 @@ namespace TurfWars
         {
             var npc = Native(unit);
             if (npc == null || npc.Movement == null) return false;
+            var encounter = current;
+            bool confined = encounter != null && !encounter.Pending && !unit.Retreating &&
+                (encounter.Defenders.Contains(unit) || encounter.Attackers.Contains(unit));
+            if (confined) destination = ClampToFight(encounter.Corner, destination);
             object[] args = {destination, 3f, Vector3.zero};
             if (!(bool)navPoint.Invoke(null, args)) return false;
             var point = (Vector3)args[2];
+            if (confined && (FlatDistanceSquared(point, encounter.Corner) > CombatRadius * CombatRadius ||
+                !InsideArenaPath(npc.transform.position, point, encounter.Corner))) return false;
             if (fighting && npc.Behaviour?.CombatBehaviour != null)
                 npc.Behaviour.CombatBehaviour.SetDestination(point, false, 1.4f);
             else
@@ -479,7 +492,17 @@ namespace TurfWars
                 var unit = allies[i];
                 var position = ((GameObject)go.GetValue(unit.Fighter)).transform.position;
                 unit.LastPosition = position;
-                var firearm = gun.GetValue(unit.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon;
+                var firearm = KeepEquipped(unit);
+                var encounter = current;
+                if (encounter != null && FlatDistanceSquared(position, encounter.Corner) > CombatRadius * CombatRadius)
+                {
+                    if (Time.time >= unit.NextMove)
+                    {
+                        unit.NextMove = Time.time + 0.7f;
+                        Move(unit, ClampToFight(encounter.Corner, position), false);
+                    }
+                    continue;
+                }
                 if (!unit.AmmoSet && firearm != null)
                 {
                     int capacity = Mathf.Max(1, firearm.MagazineSize);
@@ -539,9 +562,12 @@ namespace TurfWars
                 forward.Normalize();
                 float offset = i == 0 ? 0f : (i % 2 == 0 ? -1f : 1f) * Mathf.Min(9f, 3f + i * 1.4f);
                 Vector3 flank = Vector3.Cross(Vector3.up, forward) * offset;
-                Vector3 destination = focus.Body.transform.position - forward * (IsUp(focus.Unit) ? 9f : 3f) + flank;
+                float spacing = visible ? (IsUp(focus.Unit) ? 9f : 3f) : 4f;
+                Vector3 destination = focus.Body.transform.position - forward * spacing + flank;
                 if ((position - centre).sqrMagnitude > 225f) destination = centre + forward * 3f + flank * 0.4f;
-                if (!Move(unit, destination, visible)) Move(unit, position + forward * 6f + flank * 0.35f, visible);
+                if (Move(unit, destination, visible)) continue;
+                if (Move(unit, position + forward * 6f + flank * 0.35f, visible)) continue;
+                Move(unit, Vector3.Lerp(centre, focus.Body.transform.position, 0.5f), false);
             }
         }
 
@@ -584,6 +610,7 @@ namespace TurfWars
                     continue;
                 }
                 Vector3 position = body.transform.position;
+                KeepEquipped(unit);
                 if (KeepDistanceFromPlayer(unit, position, 17f)) continue;
                 if (unit.PlayerTarget != null)
                 {
@@ -787,7 +814,7 @@ namespace TurfWars
             if ((unit.Target != target || !combat.Active) && Time.time >= unit.NextEngage && rival.NetworkObject != null)
             {
                 unit.NextEngage = Time.time + 1.5f;
-                if (firearm == null) Method(fighter, "Arm").Invoke(unit.Fighter, null);
+                if (firearm == null) ArmParticipant(unit);
                 combat.SetTargetAndEnable_Server(rival.NetworkObject);
             }
             if (firearm == null) return;
@@ -855,6 +882,126 @@ namespace TurfWars
             var remaining = aftermath.ToArray();
             aftermath.Clear();
             foreach (var unit in remaining) Release(unit);
+        }
+
+
+        private const float CombatRadius = 42f;
+        private static Il2CppScheduleOne.NPCs.NPC equipping;
+
+        private static bool IsCombatant(Il2CppScheduleOne.NPCs.NPC npc)
+        {
+            var battle = current;
+            return npc != null && battle != null && !battle.Pending &&
+                (battle.Attackers.Any(unit => Native(unit) == npc) || battle.Defenders.Any(unit => Native(unit) == npc));
+        }
+
+        private static bool ShouldKeepWeapon(Il2CppScheduleOne.NPCs.NPC npc) =>
+            npc != null && npc.Health != null && !npc.Health.IsDead && !npc.Health.IsKnockedOut &&
+            (IsCombatant(npc) || aftermath.Any(unit => unit.Retreating && Native(unit) == npc));
+
+        private static bool KeepCombatWeapon(CombatBehaviour __instance)
+        {
+            var npc = __instance?.Npc;
+            return npc == equipping || !ShouldKeepWeapon(npc);
+        }
+
+        private static void ArmParticipant(Combatant unit)
+        {
+            var previous = equipping;
+            equipping = Native(unit);
+            try { Method(fighter, "Arm").Invoke(unit.Fighter, null); }
+            finally { equipping = previous; }
+        }
+
+        private static void KeepWeaponRaised(CombatBehaviour __instance, ref bool __0)
+        {
+            if (ShouldKeepWeapon(__instance?.Npc)) __0 = true;
+        }
+
+        private static bool LimitNativeDestination(CombatBehaviour __instance, ref Vector3 __0)
+        {
+            var npc = __instance?.Npc;
+            if (!IsCombatant(npc)) return true;
+            var centre = current.Corner;
+            var requested = ClampToFight(centre, __0);
+            if (!NavMesh.SamplePosition(requested, out var hit, 2f, NavMesh.AllAreas) ||
+                FlatDistanceSquared(hit.position, centre) > CombatRadius * CombatRadius ||
+                !InsideArenaPath(npc.transform.position, hit.position, centre)) return false;
+            __0 = hit.position;
+            return true;
+        }
+
+        private static float FlatDistanceSquared(Vector3 first, Vector3 second)
+        {
+            Vector3 offset = first - second;
+            return offset.x * offset.x + offset.z * offset.z;
+        }
+
+        private static Vector3 ClampToFight(Vector3 centre, Vector3 point)
+        {
+            Vector3 planar = new Vector3(point.x - centre.x, 0f, point.z - centre.z);
+            float limit = CombatRadius - 3f;
+            if (planar.sqrMagnitude <= limit * limit) return point;
+            Vector3 clipped = centre + planar.normalized * limit;
+            clipped.y = point.y;
+            return clipped;
+        }
+
+        private static bool InsideArenaPath(Vector3 from, Vector3 to, Vector3 centre)
+        {
+            var path = new NavMeshPath();
+            if (!NavMesh.CalculatePath(from, to, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete)
+                return false;
+            if (FlatDistanceSquared(from, centre) > CombatRadius * CombatRadius) return true;
+            return path.corners != null && path.corners.All(point => FlatDistanceSquared(point, centre) <= CombatRadius * CombatRadius);
+        }
+
+        private static Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon KeepEquipped(Combatant unit)
+        {
+            var firearm = gun.GetValue(unit.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon;
+            var npc = Native(unit);
+            var combat = npc?.Behaviour?.CombatBehaviour;
+            if (firearm == null)
+            {
+                if (Time.time >= unit.NextArm)
+                {
+                    unit.NextArm = Time.time + 0.35f;
+                    ArmParticipant(unit);
+                }
+                return gun.GetValue(unit.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon;
+            }
+            if (!firearm.IsRaised && combat != null) combat.SetWeaponRaised(true);
+            return firearm;
+        }
+
+        private static void ReconcileWeaponInventory(Combatant unit, string weaponPath)
+        {
+            string id = weaponPath.EndsWith("PumpShotgun", StringComparison.Ordinal) ? "pumpshotgun"
+                : weaponPath.EndsWith("Revolver", StringComparison.Ordinal) ? "revolver" : "m1911";
+            var inventory = Native(unit)?.Inventory;
+            if (inventory == null) return;
+            var slots = inventory.ItemSlots;
+            bool present = false;
+            if (slots != null)
+            {
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    var slot = slots[i];
+                    string carried = slot?.ItemInstance?.Definition?.ID;
+                    if (string.Equals(carried, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        present = true;
+                        continue;
+                    }
+                    if (string.Equals(carried, "m1911", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(carried, "revolver", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(carried, "pumpshotgun", StringComparison.OrdinalIgnoreCase))
+                        slot.ClearStoredInstance(false);
+                }
+            }
+            if (present) return;
+            var item = Il2CppScheduleOne.Registry.GetItem(id)?.GetDefaultInstance();
+            if (item != null && inventory.CanItemFit(item)) inventory.InsertItem(item);
         }
 
 

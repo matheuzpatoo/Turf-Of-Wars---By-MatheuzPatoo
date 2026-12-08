@@ -61,3 +61,7 @@ Abra **Cheats** no celular do jogo.
 ## Versão de teste 0.0.18
 
 Esta branch parte da versão 0.0.9. O complemento adiciona fuga rápida, reação quando o jogador insiste em seguir os NPCs, retomada de alvo e recarga no combate, perseguição policial após o fim da disputa e indicador no mapa enquanto houver sobreviventes em retirada. A vida dos NPCs do complemento volta ao normal na limpeza. A criação de armas no chão foi removida nesta versão.
+
+### Teste 0.0.19
+
+Defensores e atacantes procuram seus rivais dentro de 42 m do centro do confronto. O complemento mantém a arma equipada durante a busca e sincroniza a arma escolhida com o inventário do NPC. Armas caídas continuam desativadas.
