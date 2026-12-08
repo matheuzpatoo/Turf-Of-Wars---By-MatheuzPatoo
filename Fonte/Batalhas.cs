@@ -16,7 +16,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.30", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.31", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -75,6 +75,7 @@ namespace TurfWars
             internal readonly List<Vector3> RetreatTrail = new List<Vector3>();
             internal List<Vector3> SharedEscapeTrail;
             internal int SharedEscapeIndex = -1;
+            internal readonly HashSet<List<Vector3>> FinishedEscapeTrails = new HashSet<List<Vector3>>();
         }
 
         private sealed class Battle
@@ -99,7 +100,7 @@ namespace TurfWars
             try
             {
                 OpenTraceFile();
-                Trace("mod.init", detail: "version=0.0.30");
+                Trace("mod.init", detail: "version=0.0.31");
                 Bind();
                 Patch(turf, "GangWar", nameof(BeforeGangWar));
                 Patch(turf, "StageNearest", nameof(AllowStaging));
@@ -198,7 +199,7 @@ namespace TurfWars
         private static void Trace(string action, Battle battle = null, Combatant unit = null, string detail = null, bool inferBattle = true)
         {
             if (inferBattle) battle ??= unit?.Encounter ?? current ?? retreat;
-            string line = $"[TW-TRACE] t={Time.unscaledTime:F2} event={action} " +
+            string line = $"[TW-TRACE] t={Time.unscaledTime:F2} event={action} sim_t={Time.time:F2} time_scale={Time.timeScale:F2} " +
                 $"battle={battle?.Id.ToString() ?? "-"} npc={unit?.Id.ToString() ?? "-"} {detail}";
             lock (traceFileLock)
             {
@@ -744,8 +745,12 @@ namespace TurfWars
             return unit.Dead;
         }
 
-        private static bool Move(Combatant unit, Vector3 destination, bool fighting)
+        private static bool Move(Combatant unit, Vector3 destination, bool fighting) =>
+            Move(unit, destination, fighting, out _);
+
+        private static bool Move(Combatant unit, Vector3 destination, bool fighting, out Vector3 resolved)
         {
+            resolved = default;
             var npc = Native(unit);
             if (npc == null || npc.Movement == null) { Trace("move.rejected", unit: unit, detail: "reason=no_movement"); return false; }
             var encounter = current;
@@ -758,8 +763,10 @@ namespace TurfWars
             if (confined && (FlatDistanceSquared(point, encounter.Corner) > CombatRadius * CombatRadius ||
                 !OutsidePath(npc.transform.position, point, encounter.Corner, unit.ExteriorHazard)))
             { Trace("move.rejected", unit: unit, detail: $"reason=confined_or_indoor_path destination={Point(point)}"); return false; }
-            if (!confined && !OutsidePath(npc.transform.position, point, null, unit.ExteriorHazard))
+            float maxLength = unit.Retreating ? Mathf.Max(22f, Vector3.Distance(npc.transform.position, point) * 1.9f) : float.PositiveInfinity;
+            if (!confined && !OutsidePath(npc.transform.position, point, null, unit.ExteriorHazard, maxLength))
             { Trace("move.rejected", unit: unit, detail: $"reason=no_outdoor_path destination={Point(point)}"); return false; }
+            resolved = point;
             Trace("move.ordered", unit: unit, detail: $"from={Point(npc.transform.position)} to={Point(point)} combat={fighting} retreat={unit.Retreating}");
             if (fighting && npc.Behaviour?.CombatBehaviour != null)
                 npc.Behaviour.CombatBehaviour.SetDestination(point, false, 1.4f);
@@ -912,8 +919,8 @@ namespace TurfWars
 
         private static void UpdateAftermath()
         {
-            if (Time.time < nextAftermath) return;
-            nextAftermath = Time.time + 0.5f;
+            if (Time.timeScale <= 0f || Time.unscaledTime < nextAftermath) return;
+            nextAftermath = Time.unscaledTime + 0.5f;
             for (int i = aftermath.Count - 1; i >= 0; i--)
             {
                 var unit = aftermath[i];
@@ -953,7 +960,7 @@ namespace TurfWars
                 retreat = null;
                 if (completed.Winner != null && Equals(owner.GetValue(completed.Block), completed.Defender))
                     Claim(completed, completed.Winner);
-                if (phoneMap != null) Method(map, "Fill").Invoke(phoneMap, null);
+                RefreshMap();
             }
         }
 
@@ -990,17 +997,16 @@ namespace TurfWars
                 if (FlatDistanceSquared(position, unit.RetreatLastPosition) >= 0.64f)
                 {
                     unit.RetreatLastPosition = position;
-                    unit.RetreatLastProgress = Time.time;
+                    unit.RetreatLastProgress = Time.unscaledTime;
                 }
                 bool reached = FlatDistanceSquared(position, unit.RetreatWaypoint) <= 2.25f;
-                if (!reached && Time.time - unit.RetreatLastProgress < 3f) return;
+                if (!reached && Time.unscaledTime - unit.RetreatLastProgress < 3f) return;
                 Trace(reached ? "npc.retreat.waypoint.reached" : "npc.retreat.waypoint.stalled", unit: unit,
                     detail: $"position={Point(position)} waypoint={Point(unit.RetreatWaypoint)}");
                 if (!reached)
                 {
                     stalledWaypoint = unit.RetreatWaypoint;
-                    unit.SharedEscapeTrail = null;
-                    unit.SharedEscapeIndex = -1;
+                    EndSharedEscape(unit);
                 }
                 unit.RecentRetreatWaypoints.Enqueue(unit.RetreatWaypoint);
                 if (unit.RecentRetreatWaypoints.Count > 6) unit.RecentRetreatWaypoints.Dequeue();
@@ -1043,8 +1049,8 @@ namespace TurfWars
                     var waypoint = (Vector3)sample[2];
                     if (FlatDistanceSquared(position, waypoint) < 16f ||
                         unit.RecentRetreatWaypoints.Any(visited => FlatDistanceSquared(waypoint, visited) < 36f) ||
-                        !Move(unit, waypoint, false)) continue;
-                    RecordRetreatWaypoint(unit, position, waypoint, "local");
+                        !Move(unit, waypoint, false, out var destination)) continue;
+                    RecordRetreatWaypoint(unit, position, destination, "local");
                     return;
                 }
             }
@@ -1057,14 +1063,20 @@ namespace TurfWars
             if (unit.SharedEscapeTrail != null &&
                 TryEscapeTrail(unit, position, unit.SharedEscapeTrail, unit.SharedEscapeIndex + 1))
                 return true;
-            var previous = unit.SharedEscapeTrail;
-            unit.SharedEscapeTrail = null;
-            unit.SharedEscapeIndex = -1;
+            EndSharedEscape(unit);
             foreach (var trail in unit.Encounter.EscapeTrails
-                .Where(trail => trail != previous)
+                .Where(trail => !unit.FinishedEscapeTrails.Contains(trail) &&
+                    SpectatorDistance(trail[trail.Count - 1]) > CleanupDistance)
                 .OrderByDescending(trail => SpectatorDistance(trail[trail.Count - 1])))
                 if (TryEscapeTrail(unit, position, trail, 0)) return true;
             return false;
+        }
+
+        private static void EndSharedEscape(Combatant unit)
+        {
+            if (unit.SharedEscapeTrail != null) unit.FinishedEscapeTrails.Add(unit.SharedEscapeTrail);
+            unit.SharedEscapeTrail = null;
+            unit.SharedEscapeIndex = -1;
         }
 
         private static bool TryEscapeTrail(Combatant unit, Vector3 position, List<Vector3> trail, int firstIndex)
@@ -1074,10 +1086,10 @@ namespace TurfWars
                 Vector3 point = trail[i];
                 if (FlatDistanceSquared(position, point) < 16f ||
                     unit.RecentRetreatWaypoints.Any(visited => FlatDistanceSquared(point, visited) < 9f) ||
-                    !Move(unit, point, false)) continue;
+                    !Move(unit, point, false, out var destination)) continue;
                 unit.SharedEscapeTrail = trail;
                 unit.SharedEscapeIndex = i;
-                RecordRetreatWaypoint(unit, position, point, "shared");
+                RecordRetreatWaypoint(unit, position, destination, "shared");
                 return true;
             }
             return false;
@@ -1088,7 +1100,7 @@ namespace TurfWars
             unit.HasRetreatWaypoint = true;
             unit.RetreatWaypoint = waypoint;
             unit.RetreatLastPosition = position;
-            unit.RetreatLastProgress = Time.time;
+            unit.RetreatLastProgress = Time.unscaledTime;
             unit.RetreatHeading = waypoint - position;
             unit.RetreatHeading.y = 0;
             unit.RetreatHeading.Normalize();
@@ -1338,6 +1350,7 @@ namespace TurfWars
             if (battle == null) return;
             Trace("battle.cancel", battle, detail: $"reason={reason}");
             foreach (var unit in battle.Attackers.Concat(battle.Defenders)) Release(unit, reason);
+            RefreshMap();
         }
 
         private static void Release(Combatant unit, string reason)
@@ -1483,6 +1496,7 @@ namespace TurfWars
             var remaining = aftermath.ToArray();
             aftermath.Clear();
             foreach (var unit in remaining) Release(unit, "reset_aftermath");
+            RefreshMap();
         }
 
 
@@ -1600,7 +1614,7 @@ namespace TurfWars
 
         private static bool Outdoors(Vector3 point) => !(bool)covered.Invoke(null, new object[] {point});
 
-        private static bool OutsidePath(Vector3 from, Vector3 to, Vector3? centre, Vector3? hazard = null)
+        private static bool OutsidePath(Vector3 from, Vector3 to, Vector3? centre, Vector3? hazard = null, float maxLength = float.PositiveInfinity)
         {
             if (!Outdoors(to) || !NavMesh.SamplePosition(from, out var start, 2f, NavMesh.AllAreas) ||
                 !NavMesh.SamplePosition(to, out var end, 2f, NavMesh.AllAreas) || !Outdoors(end.position)) return false;
@@ -1614,7 +1628,11 @@ namespace TurfWars
             Vector3 previous = start.position;
             bool leavingHazard = hazard.HasValue && FlatDistanceSquared(start.position, hazard.Value) < 4f;
             float hazardDistance = leavingHazard ? FlatDistanceSquared(start.position, hazard.Value) : 0f;
-            foreach (var cornerPoint in path.corners)
+            var corners = path.corners;
+            float length = 0f;
+            for (int i = 1; i < corners.Length; i++) length += Vector3.Distance(corners[i - 1], corners[i]);
+            if (length > maxLength) return false;
+            foreach (var cornerPoint in corners)
             {
                 int count = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(previous, cornerPoint) / 0.45f));
                 for (int i = 0; i <= count; i++)
@@ -1779,6 +1797,12 @@ namespace TurfWars
             else Trace("npc.inventory.weapon.unavailable", unit: unit, detail: $"item={id}");
         }
 
+
+        private static void RefreshMap()
+        {
+            if (phoneMap == null || !(mapRoot.GetValue(phoneMap) is GameObject root) || root == null) return;
+            Method(map, "Fill").Invoke(phoneMap, null);
+        }
 
         private static void AfterMap(object __instance)
         {
