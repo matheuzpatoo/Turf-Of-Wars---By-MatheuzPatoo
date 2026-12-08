@@ -20,7 +20,7 @@ using Il2CppScheduleOne.Interaction;
 using Il2CppScheduleOne.NPCs.Behaviour;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.15", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.16", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -77,8 +77,8 @@ namespace TurfWars
             internal LandVehicle Vehicle;
             internal Vector3 StartPoint;
 
-            internal bool Parked, Escaping, ControlledArrival, IncomingKinematic;
-            internal float EscapeUntil;
+            internal bool Parked, Escaping, ControlledArrival, AgentWasEnabled;
+            internal float EscapeUntil, Clearance;
             internal readonly List<Combatant> Passengers = new List<Combatant>();
         }
 
@@ -268,7 +268,6 @@ namespace TurfWars
                     var npc = Native(unit);
                     if (npc != null && npc.CurrentVehicle == car.Vehicle) npc.ExitVehicle();
                 }
-                RestoreCarPhysics(car);
                 car.Vehicle.Agent?.StopNavigating();
                 car.Vehicle.StopVehicle();
                 if (park && car.Parked) parkedCars.Add(car.Vehicle);
@@ -374,7 +373,7 @@ namespace TurfWars
                     occupied.Any(other => (other - at).sqrMagnitude < 4f) ||
                     Physics.OverlapCapsule(at + Vector3.up * 0.45f, at + Vector3.up * 1.55f,
                         0.33f, ~0, QueryTriggerInteraction.Ignore).Any(IsWorldObstacle)) continue;
-                if (reachable.HasValue && !WalkPath(at, reachable.Value, out _)) continue;
+                if (reachable.HasValue && !WalkOutside(at, reachable.Value, out _)) continue;
                 point = at;
                 return true;
             }
@@ -494,6 +493,8 @@ namespace TurfWars
             object[] args = {destination, 3f, Vector3.zero};
             if (!(bool)navPoint.Invoke(null, args)) return false;
             var point = (Vector3)args[2];
+            if (current != null && current.Arrival == Arrival.Combat && !unit.Retreating &&
+                !WalkOutside(npc.transform.position, point, out _)) return false;
             if (fighting && npc.Behaviour?.CombatBehaviour != null)
                 npc.Behaviour.CombatBehaviour.SetDestination(point, false, 1.4f);
             else
@@ -539,6 +540,20 @@ namespace TurfWars
                 var unit = allies[i];
                 var position = ((GameObject)go.GetValue(unit.Fighter)).transform.position;
                 EnsureVisible(unit);
+                var guard = Native(unit);
+                if (guard != null && (guard.isInBuilding || (bool)covered.Invoke(null, new object[] { position })))
+                {
+                    standDown.Invoke(unit.Fighter, null);
+                    unit.Target = null;
+                    unit.PlayerTarget = null;
+                    if (Time.time >= unit.NextMove)
+                    {
+                        unit.NextMove = Time.time + 1f;
+                        if (WalkPath(position, unit.SpawnPoint, out var outside))
+                            guard.Movement?.SetDestination(outside);
+                    }
+                    continue;
+                }
                 unit.LastPosition = position;
                 var firearm = gun.GetValue(unit.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon;
                 if (!unit.AmmoSet && firearm != null)
@@ -900,6 +915,7 @@ namespace TurfWars
                     else Move(unit, door, false, true);
                 }
                 if (!allAboard) continue;
+                RestoreCarPhysics(car);
                 car.Vehicle.SetIsBraking(false);
                 car.Vehicle.StartVehicle();
                 car.Vehicle.Agent?.Navigate(car.StartPoint, new NavigationSettings {
@@ -1129,6 +1145,32 @@ namespace TurfWars
             var path = new NavMeshPath();
             if (!NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) ||
                 path.status != NavMeshPathStatus.PathComplete) return false;
+            destination = end.position;
+            return true;
+        }
+
+        private static bool WalkOutside(Vector3 from, Vector3 to, out Vector3 destination)
+        {
+            destination = to;
+            if (!NavMesh.SamplePosition(from, out var start, 2.4f, NavMesh.AllAreas) ||
+                !NavMesh.SamplePosition(to, out var end, 2.4f, NavMesh.AllAreas)) return false;
+            var path = new NavMeshPath();
+            if (!NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) ||
+                path.status != NavMeshPathStatus.PathComplete) return false;
+            var corners = path.corners;
+            if (corners == null || corners.Length == 0) return false;
+            Vector3 previous = start.position;
+            foreach (Vector3 cornerPoint in corners)
+            {
+                float length = Vector3.Distance(previous, cornerPoint);
+                int samples = Mathf.Clamp(Mathf.CeilToInt(length / 2.2f), 1, 16);
+                for (int i = 0; i <= samples; i++)
+                {
+                    var sample = Vector3.Lerp(previous, cornerPoint, (float)i / samples);
+                    if ((bool)covered.Invoke(null, new object[] { sample })) return false;
+                }
+                previous = cornerPoint;
+            }
             destination = end.position;
             return true;
         }

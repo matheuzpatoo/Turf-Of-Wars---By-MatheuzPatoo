@@ -29,7 +29,7 @@ O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em 
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
 
-### Batalhas visíveis entre gangues — 0.0.15
+### Batalhas visíveis entre gangues — 0.0.16
 
 - Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o marcador pisca por **10 segundos**. Se um jogador entrar no raio durante o aviso e houver posições livres para os NPCs, a disputa vira um confronto visível. Se ninguém chegar a tempo, a tomada é simulada.
 - Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas do jogo. O complemento procura posições livres e verifica a linha de visão antes de selecionar um alvo.
@@ -50,6 +50,8 @@ O vencedor é registrado antes da retirada dos NPCs. Cada morte registrada pode 
 
 **Reações dos NPCs.** Gangsters envolvidos tentam chamar membros da sua gangue em vez de ligar para a polícia. Civis próximos tentam fugir da disputa e de quem estiver com uma arma na mão.
 
+
+Na **0.0.16**, os NPCs usam pontos de encontro e caminhos externos. O carro acompanha a altura do pavimento, chega a até **3,5 m/s** e mantém a física estabilizada até a fuga.
 
 ### App Cheats — 0.0.6
 

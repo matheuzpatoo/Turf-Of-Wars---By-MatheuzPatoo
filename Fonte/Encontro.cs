@@ -63,9 +63,12 @@ namespace TurfWars
             float angle = Random.Range(0f, Mathf.PI * 2f);
             Vector3 direction = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
             var occupied = battle.Defenders.Select(unit => unit.SpawnPoint).ToList();
-            Spawn(battle.Defenders, battle.Defender, battle.Corner, direction, occupied, battle.DefenderCount);
-            if (battle.Defenders.Count < 2) return;
+            if (battle.Defenders.Count == 0)
+                Spawn(battle.Defenders, battle.Defender, battle.Corner, direction, occupied, 1);
+            if (battle.Defenders.Count == 0) return;
             battle.MeetingPoint = battle.Defenders[0].SpawnPoint;
+            Spawn(battle.Defenders, battle.Defender, battle.Corner, direction, occupied, battle.DefenderCount, battle.MeetingPoint);
+            if (battle.Defenders.Count < 2) return;
             battle.Arrival = Arrival.Car;
             battle.ArrivalCheck = Time.unscaledTime + 1.25f;
             mod.LoggerInstance.Msg($"Encontro em {blockName.GetValue(battle.Block)}: {battle.Defenders.Count} defensores posicionados.");
@@ -91,7 +94,12 @@ namespace TurfWars
             Vector3 heading = route[1] - route[0];
             heading.y = 0;
             var spawnRotation = Quaternion.LookRotation(heading.normalized);
-            Vector3 start = route[0] + Vector3.up * 0.2f;
+            if (!SampleStreet(route[0], null, out var street))
+            {
+                AbortArrival(battle, "n�o encontrou o piso da rua na partida");
+                return;
+            }
+            Vector3 start = street + Vector3.up * 0.75f;
             var vehicle = manager.SpawnAndReturnVehicle(prefab.VehicleCode, start, spawnRotation, false);
             if (vehicle == null)
             {
@@ -103,20 +111,31 @@ namespace TurfWars
             battle.Cars.Add(car);
             battle.VehicleRoute = route;
             battle.Waypoint = 1;
-            battle.VehiclePosition = start;
+            battle.VehiclePosition = route[0];
             battle.AttackerCount = Mathf.Min(battle.AttackerCount, prefab.Seats.Length);
             if (vehicle.Rb != null)
             {
-                car.IncomingKinematic = vehicle.Rb.isKinematic;
                 car.ControlledArrival = true;
+                if (!vehicle.Rb.isKinematic)
+                {
+                    vehicle.Rb.velocity = Vector3.zero;
+                    vehicle.Rb.angularVelocity = Vector3.zero;
+                }
                 vehicle.Rb.isKinematic = true;
             }
             vehicle.Agent?.StopNavigating();
-            vehicle.SetIsBraking(false);
+            if (vehicle.Agent != null)
+            {
+                car.AgentWasEnabled = vehicle.Agent.enabled;
+                vehicle.Agent.enabled = false;
+            }
+            vehicle.StopVehicle();
+            vehicle.SetIsBraking(true);
+            car.Clearance = RoadClearance(vehicle);
+            HoldRoadVehicle(car, street + Vector3.up * car.Clearance, spawnRotation);
             SetGangPaint(vehicle, battle.Attacker);
-            vehicle.StartVehicle();
             battle.Arrival = Arrival.Driving;
-            battle.ArrivalDeadline = Time.unscaledTime + 36f;
+            battle.ArrivalDeadline = Time.unscaledTime + 65f;
             mod.LoggerInstance.Msg($"Encontro em {blockName.GetValue(battle.Block)}: carro iniciado, {route.Count} pontos na rota.");
         }
 
@@ -198,7 +217,7 @@ namespace TurfWars
             foreach (float sideOffset in new[] { 3f, -3f, 4.5f, -4.5f })
             {
                 Vector3 door = car + side * sideOffset;
-                if (!WalkPath(meeting, door, out var point) || (point - car).sqrMagnitude < 5f ||
+                if (!WalkOutside(meeting, door, out var point) || (point - car).sqrMagnitude < 5f ||
                     (point - door).sqrMagnitude > 6.25f) continue;
                 result = point;
                 return true;
@@ -216,7 +235,7 @@ namespace TurfWars
                 return;
             }
             var route = battle.VehicleRoute;
-            Vector3 next = route[battle.Waypoint] + Vector3.up * 0.2f;
+            Vector3 next = route[battle.Waypoint];
             Vector3 delta = next - battle.VehiclePosition;
             if (delta.sqrMagnitude <= 0.18f)
             {
@@ -226,9 +245,9 @@ namespace TurfWars
             }
 
             Vector3 direction = delta.normalized;
-            float step = Mathf.Min(delta.magnitude, Mathf.Min(Time.deltaTime, 0.08f) * 7f);
+            float step = Mathf.Min(delta.magnitude, Mathf.Min(Time.unscaledDeltaTime, 0.04f) * 3.5f);
             var carRoot = car.Vehicle.transform;
-            if (Physics.SphereCastAll(battle.VehiclePosition + Vector3.up * 0.9f, 0.65f, direction,
+            if (Physics.SphereCastAll(carRoot.position + Vector3.up * 0.65f, 0.53f, direction,
                     Mathf.Max(1.9f, step), ~0, QueryTriggerInteraction.Ignore)
                 .Any(hit => hit.collider != null && !hit.collider.transform.IsChildOf(carRoot) && hit.collider.transform != carRoot))
             {
@@ -238,12 +257,16 @@ namespace TurfWars
                 return;
             }
 
-            battle.VehiclePosition += direction * step;
+            Vector3 proposed = battle.VehiclePosition + direction * step;
+            if (!SampleStreet(proposed, carRoot, out var street)) return;
+            Vector3 grounded = street + Vector3.up * car.Clearance;
+            if (Mathf.Abs(grounded.y - carRoot.position.y) > 0.8f) return;
+            battle.VehiclePosition = proposed;
             direction.y = 0f;
             var rotation = direction.sqrMagnitude > 0.01f
-                ? Quaternion.RotateTowards(carRoot.rotation, Quaternion.LookRotation(direction.normalized), 130f * Time.deltaTime)
+                ? Quaternion.RotateTowards(carRoot.rotation, Quaternion.LookRotation(direction.normalized), 65f * Time.unscaledDeltaTime)
                 : carRoot.rotation;
-            carRoot.SetPositionAndRotation(battle.VehiclePosition, rotation);
+            HoldRoadVehicle(car, grounded, rotation);
         }
 
         private static void ParkForDisembark(Battle battle, ArrivalCar car)
@@ -274,7 +297,6 @@ namespace TurfWars
                 battle.MeetingPoint, 0.5f, 5.5f);
             if (battle.Attackers.Count < 2) return;
             car.Passengers.AddRange(battle.Attackers);
-            RestoreCarPhysics(car);
             BeginFirefight(battle);
             mod.LoggerInstance.Msg($"Encontro em {blockName.GetValue(battle.Block)}: {battle.Attackers.Count} atacantes desembarcaram.");
         }
@@ -282,9 +304,66 @@ namespace TurfWars
         private static void RestoreCarPhysics(ArrivalCar car)
         {
             if (!car.ControlledArrival || car.Vehicle == null) return;
-            if (car.Vehicle.Rb != null) car.Vehicle.Rb.isKinematic = car.IncomingKinematic;
+            if (car.Vehicle.Agent != null) car.Vehicle.Agent.enabled = car.AgentWasEnabled;
+            if (car.Vehicle.Rb != null)
+            {
+                car.Vehicle.Rb.isKinematic = false;
+                car.Vehicle.Rb.velocity = Vector3.zero;
+                car.Vehicle.Rb.angularVelocity = Vector3.zero;
+            }
             car.ControlledArrival = false;
         }
+
+        private static bool SampleStreet(Vector3 reference, Transform ignored, out Vector3 street)
+        {
+            street = reference;
+            float heightError = float.PositiveInfinity;
+            foreach (var hit in Physics.RaycastAll(reference + Vector3.up * 2.5f, Vector3.down, 6f,
+                ~0, QueryTriggerInteraction.Ignore))
+            {
+                var collider = hit.collider;
+                if (collider == null || hit.normal.y < 0.75f ||
+                    (ignored != null && (collider.transform == ignored || collider.transform.IsChildOf(ignored))) ||
+                    collider.attachedRigidbody != null) continue;
+                float error = Mathf.Abs(hit.point.y - reference.y);
+                if (error >= heightError || error > 1.8f) continue;
+                heightError = error;
+                street = hit.point;
+            }
+            return !float.IsPositiveInfinity(heightError);
+        }
+
+        private static float RoadClearance(LandVehicle vehicle)
+        {
+            float bottom = vehicle.transform.position.y;
+            foreach (var collider in vehicle.GetComponentsInChildren<Collider>(false))
+            {
+                if (collider == null || collider.isTrigger || !collider.enabled) continue;
+                Bounds bounds = collider.bounds;
+                if (bounds.size.y < 0.06f || bounds.size.y > 4f) continue;
+                bottom = Mathf.Min(bottom, bounds.min.y);
+            }
+            return Mathf.Clamp(vehicle.transform.position.y - bottom + 0.12f, 0.22f, 1.25f);
+        }
+
+        private static void HoldRoadVehicle(ArrivalCar car, Vector3 position, Quaternion rotation)
+        {
+            if (car.Vehicle == null) return;
+            var rigidbody = car.Vehicle.Rb;
+            if (rigidbody != null)
+            {
+                if (!rigidbody.isKinematic)
+                {
+                    rigidbody.velocity = Vector3.zero;
+                    rigidbody.angularVelocity = Vector3.zero;
+                    rigidbody.isKinematic = true;
+                }
+                rigidbody.position = position;
+                rigidbody.rotation = rotation;
+            }
+            car.Vehicle.transform.SetPositionAndRotation(position, rotation);
+        }
+
 
         private static void AbortArrival(Battle battle, string reason)
         {
