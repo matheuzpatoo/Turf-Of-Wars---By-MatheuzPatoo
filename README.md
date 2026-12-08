@@ -69,3 +69,7 @@ Defensores e atacantes procuram seus rivais dentro de 42 m do centro do confront
 ### Teste 0.0.20
 
 **Encerrar teste** recolhe os corpos e restaura a vida dos NPCs do complemento e dos policiais da disputa. A limpeza também ocorre quando todos os jogadores se afastam mais de 110 m do ponto e dos participantes. O dono do território é preservado.
+
+### Teste 0.0.21
+
+Os participantes perseguem a posição atual dos rivais dentro da área do confronto. As rotas que atravessam interiores ou trechos cobertos são rejeitadas. Um participante que entrar numa loja é devolvido ao último ponto externo registrado. Após um período sem dano, os NPCs recalculam a aproximação.

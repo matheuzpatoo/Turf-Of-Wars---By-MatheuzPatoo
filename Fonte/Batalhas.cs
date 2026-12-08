@@ -14,7 +14,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.20", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.21", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -35,7 +35,7 @@ namespace TurfWars
         private static Battle current;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
         private static readonly Dictionary<IntPtr, PoliceOfficer> testPolice = new Dictionary<IntPtr, PoliceOfficer>();
-        private static float nextAftermath, nextPursuit, nextDistanceCleanup;
+        private static float nextAftermath, nextPursuit, nextDistanceCleanup, nextExteriorCheck;
         private static object phoneMap;
         private static readonly string[] weapons = {
             "Avatar/Equippables/M1911", "Avatar/Equippables/Revolver", "Avatar/Equippables/PumpShotgun"
@@ -53,7 +53,7 @@ namespace TurfWars
             internal int LastAmmo = -1;
             internal Battle Encounter;
             internal IntPtr HealthPointer, PoliceTarget;
-            internal Vector3 LastPosition;
+            internal Vector3 LastPosition, LastOutside;
         }
 
         private sealed class Battle
@@ -86,6 +86,14 @@ namespace TurfWars
                 Patch(typeof(CombatBehaviour), "ClearWeapon", nameof(KeepCombatWeapon));
                 Patch(typeof(CombatBehaviour), "SetWeaponRaised", nameof(KeepWeaponRaised));
                 Patch(typeof(CombatBehaviour), "SetDestination", nameof(LimitNativeDestination));
+                foreach (var destination in typeof(NPCMovement).GetMethods(Members).Where(method =>
+                    method.Name == "SetDestination" && method.GetParameters().Length > 0))
+                {
+                    Type argument = destination.GetParameters()[0].ParameterType;
+                    string hook = argument == typeof(Vector3) ? nameof(CheckWalkingPoint)
+                        : argument == typeof(Transform) ? nameof(CheckWalkingTransform) : nameof(BlockTransitForGangsters);
+                    HarmonyInstance.Patch(destination, prefix: new HarmonyMethod(Method(typeof(Battles), hook)));
+                }
                 Patch(typeof(NPCHealth), "Die", nameof(DeathObserved));
                 Patch(info, "Colour", nameof(PoliceColour), true);
                 Patch(info, "Name", nameof(PoliceName), true);
@@ -303,7 +311,7 @@ namespace TurfWars
                 if (!TrySpawnPoint(centre, sideDirection, occupied, opposing, out var placement)) break;
                 object unit = recruit.Invoke(null, new[] { crew, (object)slot });
                 if (unit == null) continue;
-                var member = new Combatant { Fighter = unit, SpawnPoint = placement, LastPosition = placement, LastShotAt = Time.time };
+                var member = new Combatant { Fighter = unit, SpawnPoint = placement, LastPosition = placement, LastOutside = placement, LastShotAt = Time.time };
                 var health = Native(member)?.Health;
                 if (health != null) member.HealthPointer = health.Pointer;
                 occupied.Add(placement);
@@ -357,7 +365,7 @@ namespace TurfWars
 
         public override void OnUpdate()
         {
-            try { UpdateDistanceCleanup(); UpdatePolicePursuit(); UpdateAftermath(); ApplyMapColour(); }
+            try { UpdateDistanceCleanup(); GuardExterior(); UpdatePolicePursuit(); UpdateAftermath(); ApplyMapColour(); }
             catch (Exception ex) { LoggerInstance.Warning("Falha na retirada: " + ex.GetBaseException().Message); }
             var battle = current;
             if (battle == null) return;
@@ -414,8 +422,12 @@ namespace TurfWars
                 }
                 if (Time.time - battle.LastProgress >= 45f)
                 {
-                    Finish(battle);
-                    return;
+                    foreach (var unit in defenders.Concat(attackers))
+                    {
+                        unit.NextMove = 0;
+                        unit.NextEngage = 0;
+                    }
+                    battle.LastProgress = Time.time;
                 }
 
                 Direct(defenders, battle.Attackers.Where(unit => !IsDead(unit)).ToList(), police);
@@ -450,7 +462,8 @@ namespace TurfWars
             if (!(bool)navPoint.Invoke(null, args)) return false;
             var point = (Vector3)args[2];
             if (confined && (FlatDistanceSquared(point, encounter.Corner) > CombatRadius * CombatRadius ||
-                !InsideArenaPath(npc.transform.position, point, encounter.Corner))) return false;
+                !OutsidePath(npc.transform.position, point, encounter.Corner))) return false;
+            if (!confined && !OutsidePath(npc.transform.position, point, null)) return false;
             if (fighting && npc.Behaviour?.CombatBehaviour != null)
                 npc.Behaviour.CombatBehaviour.SetDestination(point, false, 1.4f);
             else
@@ -558,20 +571,9 @@ namespace TurfWars
                     unit.PlayerTarget = null;
                 }
                 if (Time.time < unit.NextMove) continue;
-                unit.NextMove = Time.time + Random.Range(2.2f, 4f);
-                var focus = targets[0];
-                Vector3 forward = focus.Body.transform.position - centre;
-                forward.y = 0;
-                if (forward.sqrMagnitude < 1f) continue;
-                forward.Normalize();
-                float offset = i == 0 ? 0f : (i % 2 == 0 ? -1f : 1f) * Mathf.Min(9f, 3f + i * 1.4f);
-                Vector3 flank = Vector3.Cross(Vector3.up, forward) * offset;
-                float spacing = visible ? (IsUp(focus.Unit) ? 9f : 3f) : 4f;
-                Vector3 destination = focus.Body.transform.position - forward * spacing + flank;
-                if ((position - centre).sqrMagnitude > 225f) destination = centre + forward * 3f + flank * 0.4f;
-                if (Move(unit, destination, visible)) continue;
-                if (Move(unit, position + forward * 6f + flank * 0.35f, visible)) continue;
-                Move(unit, Vector3.Lerp(centre, focus.Body.transform.position, 0.5f), false);
+                unit.NextMove = Time.time + 0.75f;
+                var focus = visible ? target : targets[0];
+                PursueRival(unit, position, focus.Body.transform.position);
             }
         }
 
@@ -1006,7 +1008,7 @@ namespace TurfWars
             var requested = ClampToFight(centre, __0);
             if (!NavMesh.SamplePosition(requested, out var hit, 2f, NavMesh.AllAreas) ||
                 FlatDistanceSquared(hit.position, centre) > CombatRadius * CombatRadius ||
-                !InsideArenaPath(npc.transform.position, hit.position, centre)) return false;
+                !OutsidePath(npc.transform.position, hit.position, centre)) return false;
             __0 = hit.position;
             return true;
         }
@@ -1027,14 +1029,124 @@ namespace TurfWars
             return clipped;
         }
 
-        private static bool InsideArenaPath(Vector3 from, Vector3 to, Vector3 centre)
+        private static Combatant TrackedGangster(Il2CppScheduleOne.NPCs.NPC npc)
         {
-            var path = new NavMeshPath();
-            if (!NavMesh.CalculatePath(from, to, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete)
-                return false;
-            if (FlatDistanceSquared(from, centre) > CombatRadius * CombatRadius) return true;
-            return path.corners != null && path.corners.All(point => FlatDistanceSquared(point, centre) <= CombatRadius * CombatRadius);
+            if (npc == null) return null;
+            var battle = current;
+            if (battle != null && !battle.Pending)
+            {
+                var active = battle.Attackers.Concat(battle.Defenders).FirstOrDefault(unit => Native(unit) == npc);
+                if (active != null) return active;
+            }
+            return aftermath.FirstOrDefault(unit => unit.Retreating && Native(unit) == npc);
         }
+
+        private static bool CheckWalkingPoint(NPCMovement __instance, ref Vector3 __0)
+        {
+            var npc = __instance?._npc;
+            var unit = TrackedGangster(npc);
+            if (unit == null) return true;
+            Vector3? centre = unit.Retreating || current == null ? null : current.Corner;
+            if (centre.HasValue) __0 = ClampToFight(centre.Value, __0);
+            if (!NavMesh.SamplePosition(__0, out var candidate, 1.8f, NavMesh.AllAreas) ||
+                !OutsidePath(npc.transform.position, candidate.position, centre)) return false;
+            __0 = candidate.position;
+            return true;
+        }
+
+        private static bool CheckWalkingTransform(NPCMovement __instance, Transform __0)
+        {
+            var npc = __instance?._npc;
+            var unit = TrackedGangster(npc);
+            if (unit == null) return true;
+            Vector3? centre = unit.Retreating || current == null ? null : current.Corner;
+            return __0 != null && OutsidePath(npc.transform.position, __0.position, centre);
+        }
+
+        private static bool BlockTransitForGangsters(NPCMovement __instance) =>
+            TrackedGangster(__instance?._npc) == null;
+
+        private static bool Outdoors(Vector3 point) => !(bool)covered.Invoke(null, new object[] {point});
+
+        private static bool OutsidePath(Vector3 from, Vector3 to, Vector3? centre)
+        {
+            if (!Outdoors(to) || !NavMesh.SamplePosition(from, out var start, 2f, NavMesh.AllAreas) ||
+                !NavMesh.SamplePosition(to, out var end, 2f, NavMesh.AllAreas) || !Outdoors(end.position)) return false;
+            var path = new NavMeshPath();
+            if (!NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) ||
+                path.status != NavMeshPathStatus.PathComplete || path.corners == null || path.corners.Length == 0)
+                return false;
+
+            if (centre.HasValue && FlatDistanceSquared(end.position, centre.Value) > CombatRadius * CombatRadius) return false;
+            bool returning = centre.HasValue && FlatDistanceSquared(start.position, centre.Value) > CombatRadius * CombatRadius;
+            Vector3 previous = start.position;
+            foreach (var cornerPoint in path.corners)
+            {
+                int count = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(previous, cornerPoint) / 0.85f));
+                for (int i = 0; i <= count; i++)
+                {
+                    var point = Vector3.Lerp(previous, cornerPoint, i / (float)count);
+                    if (!Outdoors(point)) return false;
+                    if (centre.HasValue && FlatDistanceSquared(point, centre.Value) > CombatRadius * CombatRadius)
+                    {
+                        if (!returning) return false;
+                    }
+                    else returning = false;
+                }
+                previous = cornerPoint;
+            }
+            return true;
+        }
+
+        private static void GuardExterior()
+        {
+            if (Time.unscaledTime < nextExteriorCheck) return;
+            nextExteriorCheck = Time.unscaledTime + 0.2f;
+            var battle = current;
+            var tracked = battle != null && !battle.Pending
+                ? battle.Defenders.Concat(battle.Attackers).Concat(aftermath)
+                : aftermath;
+            foreach (var unit in tracked)
+            {
+                if (!IsUp(unit)) continue;
+                var npc = Native(unit);
+                if (npc == null) continue;
+                var position = npc.transform.position;
+                if (!npc.isInBuilding && Outdoors(position))
+                {
+                    unit.LastOutside = position;
+                    continue;
+                }
+                npc.Movement?.Stop();
+                standDown.Invoke(unit.Fighter, null);
+                unit.Target = null;
+                unit.PlayerTarget = null;
+                unit.PoliceTarget = IntPtr.Zero;
+                var safe = unit.LastOutside;
+                if (!Outdoors(safe)) safe = unit.SpawnPoint;
+                if (!Outdoors(safe)) continue;
+                Method(fighter, "WarpTo").Invoke(unit.Fighter, new object[] { safe });
+                Method(fighter, "Show").Invoke(unit.Fighter, new object[] { true });
+                KeepEquipped(unit);
+                unit.NextMove = 0;
+            }
+        }
+
+        private static void PursueRival(Combatant unit, Vector3 from, Vector3 rival)
+        {
+            // An obstacle or indoor target may make its exact point invalid. Try the
+            // closest reachable outdoor point before sending another path request.
+            if (Move(unit, rival, false)) return;
+            Vector3 towardUs = from - rival;
+            towardUs.y = 0;
+            if (towardUs.sqrMagnitude < 0.01f) towardUs = Vector3.right;
+            towardUs.Normalize();
+            var lateral = Vector3.Cross(Vector3.up, towardUs);
+            foreach (float offset in new[] { 1.8f, 3.5f, 6f })
+                foreach (Vector3 direction in new[] { towardUs, lateral, -lateral })
+                    if (Move(unit, rival + direction * offset, false)) return;
+        }
+
 
         private static Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon KeepEquipped(Combatant unit)
         {
