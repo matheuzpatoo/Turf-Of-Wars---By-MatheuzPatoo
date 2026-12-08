@@ -21,12 +21,12 @@ namespace TurfWars
             var title = UIFactory.Text("CheatsTitle", "Cheats", panel.transform, 25, TextAnchor.MiddleCenter, FontStyle.Bold);
             title.color = Color.white;
             Place(title.rectTransform, -16, 40);
-            var status = UIFactory.Text("CheatsStatus", "V� para perto de um territ�rio rival para testar a batalha.", panel.transform, 16, TextAnchor.UpperCenter, FontStyle.Normal);
+            var status = UIFactory.Text("CheatsStatus", "Vá para perto de um território rival para testar a batalha.", panel.transform, 16, TextAnchor.UpperCenter, FontStyle.Normal);
             status.color = Color.white;
             status.horizontalOverflow = HorizontalWrapMode.Wrap;
             Place(status.rectTransform, -262, 116);
-            AddButton(panel.transform, "Ir para 12:00", -74, () => status.text = Battles.JumpToNoon());
-            AddButton(panel.transform, "Testar batalha pr�xima", -132, () => status.text = Battles.TestNearby());
+            AddButton(panel.transform, "Ir para 11:50", -74, () => status.text = Battles.JumpTo1150());
+            AddButton(panel.transform, "Testar batalha próxima", -132, () => status.text = Battles.TestNearby());
             AddButton(panel.transform, "Encerrar teste", -190, () => status.text = Battles.ResetTest());
         }
 
@@ -75,4 +75,3 @@ namespace TurfWars
         }
     }
 }
-
