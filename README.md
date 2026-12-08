@@ -29,10 +29,10 @@ O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em 
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
 
-### Batalhas visíveis entre gangues — 0.0.5
+### Batalhas visíveis entre gangues — 0.0.7
 
-- Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o jogo continua simulando a tomada.
-- Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas da gangue e ganham braçadeiras com a cor exibida no mapa.
+- Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o marcador pisca por **10 segundos**. Se um jogador entrar no raio durante o aviso e houver posições livres para os NPCs, a disputa vira um confronto visível. Se ninguém chegar a tempo, a tomada é simulada.
+- Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas do jogo. O complemento procura posições livres e verifica a linha de visão antes de selecionar um alvo.
 - O marcador do ponto alterna entre as duas cores durante o confronto.
 - A gangue atacante só conquista o ponto se todos os defensores morrerem e pelo menos um atacante sobreviver. Se o prazo de um minuto terminar sem eliminação total, a posse continua com o defensor.
 
