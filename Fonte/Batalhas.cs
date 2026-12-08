@@ -10,27 +10,20 @@ using UnityEngine.UI;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
-using Il2CppScheduleOne.DevUtilities;
-using Il2CppScheduleOne.Combat;
-using Il2CppScheduleOne.Map;
-using UnityEngine.AI;
-using Il2CppScheduleOne.Interaction;
-using Il2CppScheduleOne.NPCs.Behaviour;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.17", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.9", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
 namespace TurfWars
 {
-    public sealed partial class Battles : MelonMod
+    public sealed class Battles : MelonMod
     {
         private const float VisibleRange = 90f;
         private const float PendingSeconds = 10f;
         private const int PoliceOwner = 4;
         private static readonly List<GameObject> drops = new List<GameObject>();
-        private static readonly Dictionary<IntPtr, PoliceOfficer> testPolice = new Dictionary<IntPtr, PoliceOfficer>();
         private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static Battles mod;
         private static Type turf, block, fighter, crews, crewId, info, world, api, gate, map;
@@ -50,24 +43,15 @@ namespace TurfWars
             internal object Fighter;
             internal Combatant Target;
             internal bool AmmoSet;
-            internal int Slot = -1;
             internal Vector3 SpawnPoint, Origin;
             internal Player PlayerTarget;
             internal bool Dead, Retreating;
             internal float NextMove, RemoveAfter;
             internal IntPtr HealthPointer, PoliceTarget;
-            internal int LastAmmo = -1;
-            internal float NextEngage, LastShotAt;
             internal Vector3 LastPosition;
             internal GameObject WeaponDrop;
-            internal bool Dropped, Collected;
-            internal Vector3 Station;
-            internal bool HasStation, AtStation;
+            internal bool Dropped;
         }
-
-        private enum Arrival { Preparing, Approaching, Combat }
-        private static float nextCivilianCheck;
-        private static readonly HashSet<IntPtr> rosterMembers = new HashSet<IntPtr>();
 
         private sealed class Battle
         {
@@ -76,11 +60,6 @@ namespace TurfWars
             internal float NextCheck, PendingUntil, PreviousHealth = -1f, LastProgress;
             internal readonly Dictionary<IntPtr, PoliceOfficer> Police = new Dictionary<IntPtr, PoliceOfficer>();
             internal bool Pending;
-            internal Arrival Arrival;
-            internal float ArrivalDeadline, ArrivalCheck;
-            internal int DefenderCount, AttackerCount;
-            internal bool DefendersCalled, AttackersCalled, DefendersReinforced, AttackersReinforced;
-            internal float NextReinforcement;
             internal readonly List<Combatant> Defenders = new List<Combatant>();
             internal readonly List<Combatant> Attackers = new List<Combatant>();
         }
@@ -96,7 +75,6 @@ namespace TurfWars
                 Patch(turf, "ParkIdle", nameof(AllowNormalCombat));
                 Patch(turf, "UpdateThreat", nameof(AllowNormalCombat));
                 Patch(turf, "Reset", nameof(BeforeReset));
-                Patch(typeof(CombatBehaviour), "SetDestination", nameof(AllowCombatReposition));
                 Patch(crews, "Hide", nameof(AllowHide));
                 Patch(crews, "Park", nameof(AllowHide));
                 Patch(turf, "Recruit", nameof(AllowRecruit));
@@ -105,7 +83,6 @@ namespace TurfWars
                 Patch(info, "Colour", nameof(PoliceColour), true);
                 Patch(info, "Name", nameof(PoliceName), true);
                 Patch(info, "Title", nameof(PoliceName), true);
-                Patch(typeof(CallPoliceBehaviour), "FinalizeCall", nameof(ReplacePoliceCall));
             }
             catch (Exception ex)
             {
@@ -182,7 +159,6 @@ namespace TurfWars
             var remaining = aftermath.ToArray();
             aftermath.Clear();
             nextAftermath = 0;
-            testPolice.Clear();
             foreach (var unit in remaining) Release(unit);
             foreach (var drop in drops) if (drop != null) UnityEngine.Object.Destroy(drop);
             drops.Clear();
@@ -240,6 +216,29 @@ namespace TurfWars
             }
         }
 
+        private static bool BeginCombat(Battle battle)
+        {
+            string stage = phase.GetValue(null).ToString();
+            if (stage != "None" && stage != "Staged") return false;
+            if (stage == "Staged") endFight.Invoke(null, new object[] { false });
+
+            current = battle;
+            battle.Pending = false;
+            float angle = Random.Range(0f, Mathf.PI * 2f);
+            Vector3 axis = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+            var occupied = new List<Vector3>();
+            Spawn(battle.Defenders, battle.Defender, battle.Corner, -axis, occupied, null);
+            Spawn(battle.Attackers, battle.Attacker, battle.Corner, axis, occupied,
+                battle.Defenders.Select(unit => unit.SpawnPoint).ToList());
+            if (battle.Defenders.Count < 2 || battle.Attackers.Count < 2)
+            {
+                Cancel();
+                return false;
+            }
+            battle.NextCheck = Time.time; battle.LastProgress = Time.time;
+            return true;
+        }
+
         internal static string JumpToNoon()
         {
             string blocked = CheckHost();
@@ -265,7 +264,7 @@ namespace TurfWars
             if (current == null) StartGangWar(true);
             else if ((float)near.Invoke(null, new object[] { current.Corner }) <= VisibleRange) BeginCombat(current);
             else return "J� h� uma disputa marcada no mapa. Aproxime-se do territ�rio piscando.";
-            return current != null && !current.Pending ? "Encontro iniciado. Feche o celular para ver as gangues correrem at� as posi��es."
+            return current != null && !current.Pending ? "Batalha iniciada. Feche o celular para ver o confronto."
                 : "A batalha n�o iniciou. Verifique se h� NPCs dispon�veis e se voc� j� est� em outro confronto.";
         }
 
@@ -282,8 +281,9 @@ namespace TurfWars
             var owned = ((IList)blocks.GetValue(null)).Cast<object>().Where(x => Convert.ToInt32(owner.GetValue(x)) is >= 1 and <= 3).ToList();
             return owned.Count >= 2 && owned.Any(x => (float)near.Invoke(null, new[] { corner.GetValue(x) }) <= VisibleRange);
         }
-        private static void Spawn(List<Combatant> side, object crew, Vector3 centre, Vector3 sideDirection, List<Vector3> occupied, int count, Vector3? reachable = null, float minRadius = 5f, float maxRadius = 16f)
+        private static void Spawn(List<Combatant> side, object crew, Vector3 centre, Vector3 sideDirection, List<Vector3> occupied, List<Vector3> opposing)
         {
+            int count = Random.Range(2, 7);
             int[] slots = { 0, 1, 2, 3, 4, 5 };
             for (int i = slots.Length - 1; i > 0; i--)
             {
@@ -293,16 +293,14 @@ namespace TurfWars
             foreach (int slot in slots)
             {
                 if (side.Count == count) break;
-                if (side.Any(unit => unit.Slot == slot)) continue;
-                if (!TrySpawnPoint(centre, sideDirection, occupied, reachable, minRadius, maxRadius, out var placement)) break;
+                if (!TrySpawnPoint(centre, sideDirection, occupied, opposing, out var placement)) break;
                 object unit = recruit.Invoke(null, new[] { crew, (object)slot });
                 if (unit == null) continue;
-                var member = new Combatant { Fighter = unit, SpawnPoint = placement, LastPosition = placement, Slot = slot };
+                var member = new Combatant { Fighter = unit, SpawnPoint = placement, LastPosition = placement };
                 var health = Native(member)?.Health;
                 if (health != null) member.HealthPointer = health.Pointer;
                 occupied.Add(placement);
                 side.Add(member);
-                RestoreParticipant(member);
                 Method(fighter, "WarpTo").Invoke(unit, new object[] { placement });
                 Method(fighter, "Show").Invoke(unit, new object[] { true });
                 weapon.SetValue(unit, weapons[Random.Range(0, weapons.Length)]);
@@ -311,12 +309,12 @@ namespace TurfWars
         }
 
         private static bool TrySpawnPoint(Vector3 centre, Vector3 side, List<Vector3> occupied,
-            Vector3? reachable, float minRadius, float maxRadius, out Vector3 point)
+            List<Vector3> opposing, out Vector3 point)
         {
             Vector3 across = new Vector3(-side.z, 0, side.x);
             for (int i = 0; i < 28; i++)
             {
-                Vector3 candidate = centre + side * Random.Range(minRadius, maxRadius) + across * Random.Range(-maxRadius * 0.55f, maxRadius * 0.55f);
+                Vector3 candidate = centre + side * Random.Range(5f, 16f) + across * Random.Range(-10f, 10f);
                 object[] sample = { candidate, 1.1f, Vector3.zero };
                 if (!(bool)navPoint.Invoke(null, sample)) continue;
                 Vector3 at = (Vector3)sample[2];
@@ -324,8 +322,8 @@ namespace TurfWars
                     (float)near.Invoke(null, new object[] { at }) < 4f ||
                     occupied.Any(other => (other - at).sqrMagnitude < 4f) ||
                     Physics.OverlapCapsule(at + Vector3.up * 0.45f, at + Vector3.up * 1.55f,
-                        0.33f, ~0, QueryTriggerInteraction.Ignore).Any(IsWorldObstacle)) continue;
-                if (reachable.HasValue && !WalkOutside(at, reachable.Value, out _)) continue;
+                        0.33f, ~0, QueryTriggerInteraction.Ignore).Any(IsWorldObstacle) ||
+                    (opposing != null && !opposing.Any(other => ClearShot(at, other)))) continue;
                 point = at;
                 return true;
             }
@@ -350,7 +348,7 @@ namespace TurfWars
 
         public override void OnUpdate()
         {
-            try { UpdateAftermath(); UpdateDrops(); UpdateCivilians(); }
+            try { UpdateAftermath(); UpdateDrops(); }
             catch (Exception ex) { LoggerInstance.Warning("Falha na retirada: " + ex.GetBaseException().Message); }
             var battle = current;
             if (battle == null) return;
@@ -370,11 +368,6 @@ namespace TurfWars
                     {
                         BeginCombat(battle);
                     }
-                    return;
-                }
-                if (battle.Arrival != Arrival.Combat)
-                {
-                    UpdateArrival(battle);
                     return;
                 }
                 if (Time.time < battle.NextCheck) return;
@@ -417,7 +410,6 @@ namespace TurfWars
                     return;
                 }
 
-                BringReinforcements(battle);
                 Direct(defenders, battle.Attackers.Where(unit => !IsDead(unit)).ToList(), police);
                 Direct(attackers, battle.Defenders.Where(unit => !IsDead(unit)).ToList(), police);
             }
@@ -438,26 +430,18 @@ namespace TurfWars
             return unit.Dead;
         }
 
-        private static bool Move(Combatant unit, Vector3 destination, bool fighting, bool sprint = false)
+        private static bool Move(Combatant unit, Vector3 destination, bool fighting)
         {
             var npc = Native(unit);
             if (npc == null || npc.Movement == null) return false;
             object[] args = {destination, 3f, Vector3.zero};
             if (!(bool)navPoint.Invoke(null, args)) return false;
             var point = (Vector3)args[2];
-            if (current != null && current.Arrival == Arrival.Combat && !unit.Retreating &&
-                !WalkOutside(npc.transform.position, point, out _)) return false;
             if (fighting && npc.Behaviour?.CombatBehaviour != null)
                 npc.Behaviour.CombatBehaviour.SetDestination(point, false, 1.4f);
             else
             {
-                float speed = sprint ? Mathf.Max(5.2f, npc.Movement.DefaultWalkSpeed * 2.4f) : npc.Movement.DefaultWalkSpeed * 1.65f;
-                if (sprint && npc.Movement.SpeedController != null)
-                {
-                    npc.Movement.SpeedController.RemoveSpeedControl("TurfWarsSprint");
-                    npc.Movement.SpeedController.AddSpeedControl("TurfWarsSprint", speed, 80, SpeedControl.EType.Absolute);
-                }
-                npc.Movement.SetAgentSpeed(speed);
+                npc.Movement.SetAgentSpeed(npc.Movement.DefaultWalkSpeed * 1.65f);
                 npc.Movement.SetDestination(point);
             }
             return true;
@@ -491,8 +475,6 @@ namespace TurfWars
             {
                 var unit = allies[i];
                 var position = ((GameObject)go.GetValue(unit.Fighter)).transform.position;
-                EnsureVisible(unit);
-                if (!HoldStation(unit)) continue;
                 unit.LastPosition = position;
                 var firearm = gun.GetValue(unit.Fighter) as Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon;
                 if (!unit.AmmoSet && firearm != null)
@@ -505,16 +487,7 @@ namespace TurfWars
                     unit.AmmoSet = true;
                 }
                 CaptureWeapon(unit, firearm);
-                if (DetectPlayer(unit, position, 9f))
-                {
-                    var active = current;
-                    if (active != null)
-                    {
-                        if (active.Defenders.Contains(unit)) active.DefendersCalled = true;
-                        else if (active.Attackers.Contains(unit)) active.AttackersCalled = true;
-                    }
-                    continue;
-                }
+                if (DetectPlayer(unit, position, 9f)) continue;
                 var officer = police.FirstOrDefault(cop => ClearShot(position, cop.transform.position));
                 if (officer != null && (targets.Count == 0 || i % 2 == 0))
                 {
@@ -535,9 +508,18 @@ namespace TurfWars
                 {
                     if (unit.Target != target.Unit || unit.PlayerTarget != null)
                         attack.Invoke(unit.Fighter, new[] {target.Unit.Fighter});
-                    KeepNpcCombat(unit, target.Unit, firearm, position, target.Body.transform.position);
                     unit.Target = target.Unit;
                     unit.PlayerTarget = null;
+                    if (!IsUp(target.Unit) && firearm != null && firearm.CanShoot() &&
+                        (target.Body.transform.position - position).sqrMagnitude <= 80f)
+                    {
+                        var health = Native(target.Unit)?.Health;
+                        if (health != null && !health.IsDead)
+                        {
+                            firearm.Shoot(target.Body.transform.position + Vector3.up * 0.35f);
+                            health.TakeDamage(Mathf.Max(1f, firearm.Damage), true);
+                        }
+                    }
                 }
                 else
                 {
@@ -545,6 +527,18 @@ namespace TurfWars
                     unit.Target = null;
                     unit.PlayerTarget = null;
                 }
+                if (Time.time < unit.NextMove) continue;
+                unit.NextMove = Time.time + Random.Range(2.2f, 4f);
+                var focus = targets[0];
+                Vector3 forward = focus.Body.transform.position - centre;
+                forward.y = 0;
+                if (forward.sqrMagnitude < 1f) continue;
+                forward.Normalize();
+                float offset = i == 0 ? 0f : (i % 2 == 0 ? -1f : 1f) * Mathf.Min(9f, 3f + i * 1.4f);
+                Vector3 flank = Vector3.Cross(Vector3.up, forward) * offset;
+                Vector3 destination = focus.Body.transform.position - forward * (IsUp(focus.Unit) ? 9f : 3f) + flank;
+                if ((position - centre).sqrMagnitude > 225f) destination = centre + forward * 3f + flank * 0.4f;
+                Move(unit, destination, visible);
             }
         }
 
@@ -581,7 +575,6 @@ namespace TurfWars
                 }
                 if (!unit.Retreating || !IsUp(unit)) continue;
                 Vector3 position = body.transform.position;
-                EnsureVisible(unit);
                 if (DetectPlayer(unit, position, 17f)) continue;
                 if (unit.PlayerTarget != null)
                 {
@@ -599,7 +592,7 @@ namespace TurfWars
                 for (int attempt = 0; attempt < 4; attempt++)
                 {
                     float offset = attempt == 0 ? 0f : (attempt % 2 == 0 ? -1f : 1f) * attempt * 5f;
-                    if (Move(unit, position + direction * (22f - attempt * 4f) + lateral * offset, false, true)) break;
+                    if (Move(unit, position + direction * (22f - attempt * 4f) + lateral * offset, false)) break;
                 }
             }
         }
@@ -609,21 +602,10 @@ namespace TurfWars
         {
             string blocked = CheckHost();
             if (blocked != null) return blocked;
-            ClearTestObjects();
-            int revived = 0;
-            foreach (var cop in testPolice.Values)
-            {
-                if (cop == null || cop.Health == null || (!cop.Health.IsDead && !cop.Health.IsKnockedOut)) continue;
-                try
-                {
-                    cop.Health.Revive();
-                    cop.Health.RestoreHealth();
-                    revived++;
-                }
-                catch (Exception ex) { mod.LoggerInstance.Warning("Falha ao restaurar policial: " + ex.GetBaseException().Message); }
-            }
-            testPolice.Clear();
-            return $"Teste encerrado. Policiais restaurados: {revived}.";
+            if (current == null) return "Nenhuma disputa ativa.";
+            if (current.Pending) Cancel();
+            else Finish(current);
+            return "Disputa encerrada. Voc� pode tentar outro teste quando houver NPCs dispon�veis." ;
         }
 
         private static float SpectatorDistance(Vector3 position)
@@ -684,7 +666,6 @@ namespace TurfWars
             unit.WeaponDrop.transform.rotation = Quaternion.Euler(0, Random.Range(0f, 360f), 90);
             unit.WeaponDrop.SetActive(true);
             drops.Add(unit.WeaponDrop);
-            BindPickup(unit);
         }
 
         private static void UpdateDrops()
@@ -707,11 +688,7 @@ namespace TurfWars
             foreach (DictionaryEntry entry in (IDictionary)copsBusy.GetValue(null))
             {
                 var officer = Field(entry.Value.GetType(), "Cop").GetValue(entry.Value) as PoliceOfficer;
-                if (officer != null)
-                {
-                    battle.Police[officer.Pointer] = officer;
-                    testPolice[officer.Pointer] = officer;
-                }
+                if (officer != null) battle.Police[officer.Pointer] = officer;
             }
         }
 
@@ -766,15 +743,9 @@ namespace TurfWars
                 if (npc != null && npc.Movement != null)
                 {
                     npc.Movement.Stop();
-                    npc.Movement.SpeedController?.RemoveSpeedControl("TurfWarsSprint");
                     npc.Movement.SetAgentSpeed(npc.Movement.DefaultWalkSpeed);
                 }
                 object owned = own.GetValue(unit.Fighter);
-                if (owned != null)
-                {
-                    Method(fighter, "Show").Invoke(unit.Fighter, new object[] { false });
-                    RestoreParticipant(unit);
-                }
                 if (owned == null) despawn.Invoke(unit.Fighter, null);
                 else hide.Invoke(null, new[] { owned });
             }
@@ -782,300 +753,6 @@ namespace TurfWars
             {
                 mod.LoggerInstance.Warning("Falha ao liberar NPC: " + ex.GetBaseException().Message);
             }
-        }
-
-
-        private static void EnsureVisible(Combatant unit)
-        {
-            var npc = Native(unit);
-            if (npc != null && !npc.IsInVehicle && !npc.isVisible && SpectatorDistance(npc.transform.position) <= 85f)
-                Method(fighter, "Show").Invoke(unit.Fighter, new object[] { true });
-        }
-
-        private static void ClearTestObjects()
-        {
-            Cancel();
-            var units = aftermath.ToArray();
-            aftermath.Clear();
-            foreach (var unit in units) Release(unit);
-            foreach (var drop in drops) if (drop != null) UnityEngine.Object.Destroy(drop);
-            drops.Clear();
-        }
-
-        private static string WeaponItemId(string path)
-        {
-            if (string.IsNullOrEmpty(path)) return null;
-            if (path.EndsWith("/M1911", StringComparison.OrdinalIgnoreCase)) return "m1911";
-            if (path.EndsWith("/Revolver", StringComparison.OrdinalIgnoreCase)) return "revolver";
-            if (path.EndsWith("/PumpShotgun", StringComparison.OrdinalIgnoreCase)) return "pumpshotgun";
-            return null;
-        }
-
-        private static void BindPickup(Combatant unit)
-        {
-            string id = WeaponItemId(weapon.GetValue(unit.Fighter) as string);
-            var definition = id == null ? null : Il2CppScheduleOne.Registry.GetItem(id);
-            if (definition == null) return;
-            var model = unit.WeaponDrop;
-            var capsule = model.AddComponent<SphereCollider>();
-            capsule.radius = 0.32f / Mathf.Max(0.025f, model.transform.lossyScale.x);
-            capsule.isTrigger = true;
-            var layer = LayerMask.NameToLayer("Interactable");
-            if (layer >= 0) model.layer = layer;
-            var interact = model.AddComponent<InteractableObject>();
-            interact.MaxInteractionRange = 2.5f;
-            interact.SetMessage(English() ? "Pick up weapon" : "Pegar arma");
-            interact.SetInteractableState(InteractableObject.EInteractableState.Default);
-            interact.onInteractStart ??= new UnityEngine.Events.UnityEvent();
-            Action pickup = () =>
-            {
-                var inventory = PlayerInventory.Instance;
-                var player = Player.Local;
-                if (unit.Collected || model == null || player == null || inventory == null ||
-                    (player.transform.position - model.transform.position).sqrMagnitude > 10f) return;
-                var item = definition.GetDefaultInstance();
-                if (item == null || !inventory.CanItemFitInInventory(item, 1)) return;
-                unit.Collected = true;
-                try { inventory.AddItemToInventory(item); }
-                catch { unit.Collected = false; throw; }
-                try { RemoveCorpseWeapon(unit, id); }
-                catch (Exception ex) { mod.LoggerInstance.Warning("Falha ao atualizar invent�rio do corpo: " + ex.GetBaseException().Message); }
-                drops.Remove(model);
-                UnityEngine.Object.Destroy(model);
-            };
-            interact.onInteractStart.AddListener(pickup);
-        }
-
-        private static void RemoveCorpseWeapon(Combatant unit, string id)
-        {
-            var slots = Native(unit)?.Inventory?.ItemSlots;
-            if (slots == null) return;
-            for (int i = 0; i < slots.Count; i++)
-            {
-                var slot = slots[i];
-                if (slot?.ItemInstance?.Definition?.ID != id) continue;
-                slot.ChangeQuantity(-1, false);
-                return;
-            }
-        }
-
-        private static bool IsArmed(Player player)
-        {
-            if (player == null) return false;
-            if (player == Player.Local)
-            {
-                var equipped = PlayerInventory.Instance?.Equippable;
-                if (equipped != null)
-                {
-                    string name = equipped.name.ToLowerInvariant();
-                    if (name.Contains("pistol") || name.Contains("revolver") || name.Contains("shotgun") ||
-                        name.Contains("m1911") || name.Contains("rifle") || name.Contains("gun")) return true;
-                }
-            }
-            var firearm = player.Avatar?.GetComponentInChildren<Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon>();
-            return firearm != null && firearm.gameObject.activeInHierarchy;
-        }
-
-        private static bool IsGangMember(NPC npc)
-        {
-            if (npc == null) return false;
-            if (current != null && current.Attackers.Concat(current.Defenders).Any(unit => Native(unit) == npc)) return true;
-            if (rosterMembers.Contains(npc.Pointer) || aftermath.Any(unit => Native(unit) == npc)) return true;
-            string id = npc.ID ?? "";
-            return id.StartsWith("htf_", StringComparison.OrdinalIgnoreCase) ||
-                id.StartsWith("turf_", StringComparison.OrdinalIgnoreCase) ||
-                id.IndexOf("benzies", StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private static void UpdateCivilians()
-        {
-            if (mod == null || api == null || Time.unscaledTime < nextCivilianCheck || Player.Local == null ||
-                (bool)Property(api, "IsGuest").GetValue(null)) return;
-            nextCivilianCheck = Time.unscaledTime + 1.25f;
-            var local = Player.Local;
-            Vector3 player = local.transform.position;
-            bool armed = IsArmed(local);
-            var battle = current;
-            bool shots = battle != null && !battle.Pending && battle.Arrival == Arrival.Combat;
-            if (!armed && !shots) return;
-            rosterMembers.Clear();
-            foreach (string name in new[] { "LosRojos", "BlueTide" })
-            {
-                var roster = Method(crews, "Of").Invoke(null, new[] { Enum.Parse(crewId, name) }) as Array;
-                if (roster == null) continue;
-                foreach (var member in roster)
-                    if (member is S1API.Entities.NPC wrapper && wrapper.gameObject != null)
-                    {
-                        var nativeNpc = wrapper.gameObject.GetComponent<NPC>();
-                        if (nativeNpc != null) rosterMembers.Add(nativeNpc.Pointer);
-                    }
-            }
-            foreach (var npc in UnityEngine.Object.FindObjectsByType<NPC>(FindObjectsSortMode.None))
-            {
-                if (npc == null || npc.TryCast<PoliceOfficer>() != null || npc.isInBuilding || npc.IsInVehicle ||
-                    npc.Health == null || npc.Health.IsDead || npc.Health.IsKnockedOut) continue;
-                Vector3 position = npc.transform.position;
-                bool nearBattle = shots && (position - battle.Corner).sqrMagnitude <= 784f;
-                bool nearWeapon = armed && (position - player).sqrMagnitude <= 100f && ClearShot(position, player);
-                if ((!nearBattle && !nearWeapon) || IsGangMember(npc)) continue;
-                var flee = npc.Behaviour?.FleeBehaviour;
-                if (flee == null || flee.Active) continue;
-                flee.SetPointToFlee(nearBattle ? battle.Corner : player);
-                flee.Enable();
-            }
-        }
-
-        private static bool ReplacePoliceCall(CallPoliceBehaviour __instance)
-        {
-            var npc = __instance?.GetComponentInParent<NPC>();
-            if (!IsGangMember(npc)) return true;
-            var battle = current;
-            if (battle != null && !battle.Pending && battle.Arrival == Arrival.Combat)
-            {
-                var defenders = battle.Defenders.Any(unit => Native(unit) == npc);
-                if (defenders || battle.Attackers.Any(unit => Native(unit) == npc))
-                {
-                    if (defenders) battle.DefendersCalled = true;
-                    else battle.AttackersCalled = true;
-                }
-            }
-            __instance.Disable();
-            return false;
-        }
-
-        private static void BringReinforcements(Battle battle)
-        {
-            if (Time.time < battle.NextReinforcement) return;
-            battle.NextReinforcement = Time.time + 5f;
-            foreach (bool defenders in new[] { true, false })
-            {
-                bool called = defenders ? battle.DefendersCalled : battle.AttackersCalled;
-                bool used = defenders ? battle.DefendersReinforced : battle.AttackersReinforced;
-                if (!called || used) continue;
-                var side = defenders ? battle.Defenders : battle.Attackers;
-                if (!side.Any(IsUp)) continue;
-                var occupied = battle.Attackers.Concat(battle.Defenders).Select(x => x.LastPosition).ToList();
-                Vector3 direction = -Vector3.forward;
-                var local = Player.Local;
-                if (local != null)
-                {
-                    direction = battle.Corner - local.transform.position;
-                    direction.y = 0f;
-                    if (direction.sqrMagnitude < 1f) direction = -Vector3.forward;
-                    else direction.Normalize();
-                }
-                var before = side.ToArray();
-                Spawn(side, defenders ? battle.Defender : battle.Attacker, battle.Corner + direction * 7f,
-                    direction, occupied, before.Length + 2);
-                foreach (var extra in side.Except(before).ToArray())
-                {
-                    var opponent = (defenders ? battle.Attackers : battle.Defenders).FirstOrDefault(unit => unit.HasStation && IsUp(unit));
-                    var ally = before.FirstOrDefault(unit => unit.HasStation && IsUp(unit));
-                    if (opponent == null || ally == null ||
-                        !TrySpawnPoint(ally.Station, direction, occupied, ally.Station, 2f, 6f, out var station) ||
-                        !ClearShot(station, opponent.Station) || !WalkOutside(extra.SpawnPoint, station, out _))
-                    {
-                        side.Remove(extra);
-                        Release(extra);
-                        continue;
-                    }
-                    extra.Station = station;
-                    extra.HasStation = true;
-                    occupied.Add(station);
-                }
-                if (side.Count == before.Length) continue;
-                if (defenders) battle.DefendersReinforced = true;
-                else battle.AttackersReinforced = true;
-                notify.Invoke(null, new object[] { "TurfWars", English() ? "Gang reinforcements are arriving." : "Mais membros da gangue chegaram." });
-            }
-        }
-
-
-        private static bool WalkPath(Vector3 from, Vector3 to, out Vector3 destination)
-        {
-            destination = to;
-            if (!NavMesh.SamplePosition(from, out var start, 3f, NavMesh.AllAreas) ||
-                !NavMesh.SamplePosition(to, out var end, 3f, NavMesh.AllAreas)) return false;
-            var path = new NavMeshPath();
-            if (!NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) ||
-                path.status != NavMeshPathStatus.PathComplete) return false;
-            destination = end.position;
-            return true;
-        }
-
-        private static bool WalkOutside(Vector3 from, Vector3 to, out Vector3 destination)
-        {
-            destination = to;
-            if (!NavMesh.SamplePosition(from, out var start, 2.4f, NavMesh.AllAreas) ||
-                !NavMesh.SamplePosition(to, out var end, 2.4f, NavMesh.AllAreas)) return false;
-            var path = new NavMeshPath();
-            if (!NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path) ||
-                path.status != NavMeshPathStatus.PathComplete) return false;
-            var corners = path.corners;
-            if (corners == null || corners.Length == 0) return false;
-            Vector3 previous = start.position;
-            foreach (Vector3 cornerPoint in corners)
-            {
-                float length = Vector3.Distance(previous, cornerPoint);
-                int samples = Mathf.Clamp(Mathf.CeilToInt(length / 2.2f), 1, 16);
-                for (int i = 0; i <= samples; i++)
-                {
-                    var sample = Vector3.Lerp(previous, cornerPoint, (float)i / samples);
-                    if ((bool)covered.Invoke(null, new object[] { sample })) return false;
-                }
-                previous = cornerPoint;
-            }
-            destination = end.position;
-            return true;
-        }
-
-        private static void RestoreParticipant(Combatant unit)
-        {
-            var health = Native(unit)?.Health;
-            if (health == null) return;
-            if (health.IsDead || health.IsKnockedOut) health.Revive();
-            health.RestoreHealth();
-        }
-
-        private static void BeginFirefight(Battle battle)
-        {
-            battle.Arrival = Arrival.Combat;
-            battle.NextCheck = Time.time;
-            battle.LastProgress = Time.time;
-            foreach (var unit in battle.Attackers.Concat(battle.Defenders))
-            {
-                unit.NextMove = 0;
-                unit.LastShotAt = Time.time;
-                EnsureVisible(unit);
-            }
-        }
-
-        private static void KeepNpcCombat(Combatant unit, Combatant target,
-            Il2CppScheduleOne.AvatarFramework.Equipping.AvatarRangedWeapon gunModel, Vector3 position, Vector3 targetPosition)
-        {
-            var npc = Native(unit);
-            var combat = npc?.Behaviour?.CombatBehaviour;
-            var targetNpc = Native(target);
-            if (combat == null || targetNpc == null || targetNpc.Health == null || targetNpc.Health.IsDead) return;
-            if (Time.time >= unit.NextEngage && (unit.Target != target || !combat.Active))
-            {
-                unit.NextEngage = Time.time + 2f;
-                if (targetNpc.NetworkObject != null)
-                {
-                    if (gunModel == null) Method(fighter, "Arm").Invoke(unit.Fighter, null);
-                    combat.SetTargetAndEnable_Server(targetNpc.NetworkObject);
-                }
-            }
-            if (gunModel == null) return;
-            if (gunModel.currentAmmo < unit.LastAmmo) unit.LastShotAt = Time.time;
-            unit.LastAmmo = gunModel.currentAmmo;
-            if (Time.time - unit.LastShotAt < 4f || (targetPosition - position).sqrMagnitude > 625f ||
-                !gunModel.CanShoot() || !ClearShot(position, targetPosition)) return;
-            gunModel.Shoot(targetPosition + Vector3.up * (IsUp(target) ? 1.2f : 0.35f));
-            unit.LastShotAt = Time.time;
-            unit.LastAmmo = gunModel.currentAmmo;
-            if (!IsUp(target) || Random.value < 0.66f)
-                targetNpc.Health.TakeDamage(Mathf.Max(1f, gunModel.Damage), true);
         }
 
 
