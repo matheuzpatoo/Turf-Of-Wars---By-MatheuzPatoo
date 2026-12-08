@@ -23,11 +23,20 @@ Tradução para português brasileiro do **Turf Wars 1.4.4**, mod da Wood Studio
 
 A interface do celular, o mapa, o ranking, os menus da gangue e os principais avisos foram traduzidos. O idioma padrão é **português brasileiro**.
 
-Na versão **0.0.4**, com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → TurfWars - By MatheuzPatoo → Idioma / Language** no celular. Escolha **PTBR** ou **English** na lista. A escolha é salva pelo Mod Settings.
+Com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → TurfWars - By MatheuzPatoo → Idioma / Language** no celular. Escolha **PTBR** ou **English** na lista. A escolha é salva pelo Mod Settings.
 
 O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em PT-BR, Verde-azulado, Prata e Dourado aparecem como **Azul**, **Cinza** e **Amarelo**.
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
+
+### Batalhas visíveis entre gangues — 0.0.5
+
+- Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o jogo continua simulando a tomada.
+- Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas da gangue e ganham braçadeiras com a cor exibida no mapa.
+- O marcador do ponto alterna entre as duas cores durante o confronto.
+- A gangue atacante só conquista o ponto se todos os defensores morrerem e pelo menos um atacante sobreviver. Se o prazo de um minuto terminar sem eliminação total, a posse continua com o defensor.
+
+Para habilitar as batalhas, copie também `Mods/MatheuzPatoo.TurfWars.Batalhas.dll` para a pasta `Mods` do jogo. O complemento usa a DLL principal 0.0.4.
 
 ## Instalação
 
