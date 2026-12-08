@@ -29,7 +29,7 @@ O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em 
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
 
-### Batalhas visíveis entre gangues — 0.0.11
+### Batalhas visíveis entre gangues — 0.0.12
 
 - Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o marcador pisca por **10 segundos**. Se um jogador entrar no raio durante o aviso e houver posições livres para os NPCs, a disputa vira um confronto visível. Se ninguém chegar a tempo, a tomada é simulada.
 - Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas do jogo. O complemento procura posições livres e verifica a linha de visão antes de selecionar um alvo.
@@ -44,9 +44,9 @@ Policiais nas proximidades podem entrar na disputa. Se a polícia continuar de p
 
 O vencedor é registrado antes da retirada dos NPCs. Cada morte registrada pode deixar uma arma recolhível no chão. Ao pegar a arma, a unidade correspondente é descontada do inventário do corpo, quando presente. O objeto é removido quando todos os jogadores se afastam mais de **110 m**. Uma luta que passa 45 segundos sem mudança na vida dos combatentes termina sem conceder o ponto ao atacante.
 
-**Chegada das gangues.** Os defensores entram primeiro, em posições que os jogadores não veem. Depois, os atacantes embarcam fora de vista, seguem em carros por uma rota do jogo e desembarcam perto do ponto. O confronto começa quando os carros chegam. Se não houver posições ou rota adequadas, a chegada é cancelada sem troca de posse.
+**Chegada das gangues.** Os defensores entram primeiro, em posições que os jogadores não veem. Depois, os atacantes embarcam fora de vista, seguem em carros por uma rota do jogo e desembarcam perto do ponto. O carro pode parar em um trecho livre da rua, e os atacantes seguem a pé até os defensores. Se a rota falhar, os atacantes tentam chegar a pé por pontos fora da visão. As falhas registram bairro e etapa no log.
 
-**Retirada.** Se vencerem, os atacantes tentam voltar ao carro, embarcar e sair. Se o embarque falhar, tentam fugir a pé. Durante o desembarque, os NPCs esperam a confirmação da saída do veículo antes de entrar em combate.
+**Retirada.** Se vencerem, os atacantes tentam correr de volta ao carro, embarcar e sair. Se o embarque falhar, tentam correr a pé. Os carros são verdes para Benzies, vermelhos para Los Rojos e azuis para Blue Tide. Durante o desembarque, os NPCs esperam a confirmação da saída do veículo antes de entrar em combate.
 
 **Reações dos NPCs.** Gangsters envolvidos tentam chamar membros da sua gangue em vez de ligar para a polícia. Civis próximos tentam fugir da disputa e de quem estiver com uma arma na mão.
 
