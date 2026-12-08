@@ -19,14 +19,13 @@ Tradução para português brasileiro do **Turf Wars 1.4.4**, mod da Wood Studio
 
 ## Novas funcionalidades
 
-### Português brasileiro e troca de idioma
+### Idioma nas configurações do jogo
 
 A interface do celular, o mapa, o ranking, os menus da gangue e os principais avisos foram traduzidos. O idioma padrão é **português brasileiro**.
 
-- **Inglês:** copie [`TurfWars.en.txt`](Ingles/UserData/TurfWars.en.txt) para a pasta `UserData` do jogo e reinicie.
-- **Português brasileiro:** remova `TurfWars.en.txt` da pasta `UserData` do jogo e reinicie.
+Com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → Turf Wars → English / Inglês** no celular do jogo. Ligue a opção para usar inglês e desligue para usar português brasileiro. A escolha é salva pelo Mod Settings.
 
-A tradução ainda aguarda teste dentro do jogo.
+As novas mensagens usam o idioma escolhido. Textos fixos de telas que já foram montadas podem precisar que o save seja recarregado. O teste no jogo está pendente.
 
 ## Instalação
 

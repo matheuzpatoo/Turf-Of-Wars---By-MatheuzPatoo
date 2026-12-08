@@ -20,22 +20,50 @@ Get-Content -LiteralPath (Join-Path $PSScriptRoot 'textos.txt') -Encoding utf8 |
 }
 $helper = [Mono.Cecil.TypeDefinition]::new('FortifyTurfWars', 'Localization', [Mono.Cecil.TypeAttributes]'NotPublic, Abstract, Sealed', $m.TypeSystem.Object)
 $m.Types.Add($helper)
-$field = [Mono.Cecil.FieldDefinition]::new('English', [Mono.Cecil.FieldAttributes]'Private, Static, InitOnly', $m.TypeSystem.Boolean)
-$helper.Fields.Add($field)
-$ctor = [Mono.Cecil.MethodDefinition]::new('.cctor', [Mono.Cecil.MethodAttributes]'Private, Static, SpecialName, RTSpecialName', $m.TypeSystem.Void)
-$helper.Methods.Add($ctor)
+$init = ($types | Where-Object FullName -CEQ 'S2_TW.FybCommon.FortifyApi').Methods | Where-Object Name -CEQ 'Init'
+$instructions = @($init.Body.Instructions)
+$categoryCall = @($instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -ceq 'CreateCategory' })
+$createEntry = @($instructions | ForEach-Object Operand | Where-Object { $_ -is [Mono.Cecil.GenericInstanceMethod] -and $_.Name -ceq 'CreateEntry' -and $_.GenericArguments[0].FullName -ceq 'System.Boolean' })
 $refs = @($m.GetMemberReferences())
-$userData = $refs | Where-Object FullName -EQ 'System.String MelonLoader.Utils.MelonEnvironment::get_UserDataDirectory()' | Select-Object -First 1
-$combine = $refs | Where-Object FullName -EQ 'System.String System.IO.Path::Combine(System.String,System.String)' | Select-Object -First 1
-$exists = $refs | Where-Object FullName -EQ 'System.Boolean System.IO.File::Exists(System.String)' | Select-Object -First 1
-$il = $ctor.Body.GetILProcessor()
-$il.Emit([Mono.Cecil.Cil.OpCodes]::Call,[Mono.Cecil.MethodReference]$userData)
-$il.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr,'TurfWars.en.txt')
-$il.Emit([Mono.Cecil.Cil.OpCodes]::Call,[Mono.Cecil.MethodReference]$combine)
-$il.Emit([Mono.Cecil.Cil.OpCodes]::Call,[Mono.Cecil.MethodReference]$exists)
-$il.Emit([Mono.Cecil.Cil.OpCodes]::Stsfld,$field)
+$getValue = @($refs | Where-Object FullName -CEQ '!0 MelonLoader.MelonPreferences_Entry`1<System.Boolean>::get_Value()')
+if ($categoryCall.Count -ne 1 -or $createEntry.Count -ne 1 -or $getValue.Count -ne 1) { throw 'A API de prefer�ncias n�o corresponde � DLL esperada.' }
+
+$entry = [Mono.Cecil.FieldDefinition]::new('EnglishPreference', [Mono.Cecil.FieldAttributes]'Private, Static', $getValue[0].DeclaringType)
+$helper.Fields.Add($entry)
+$useEnglish = [Mono.Cecil.MethodDefinition]::new('UseEnglish', [Mono.Cecil.MethodAttributes]'Private, Static, HideBySig', $m.TypeSystem.Boolean)
+$helper.Methods.Add($useEnglish)
+$il = $useEnglish.Body.GetILProcessor()
+$read = $il.Create([Mono.Cecil.Cil.OpCodes]::Ldsfld, $entry)
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Ldsfld, $entry)
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Brtrue_S, $read)
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
 $il.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
-$methods = [Collections.Generic.Dictionary[string,Mono.Cecil.MethodDefinition]]::new([StringComparer]::Ordinal)
+$il.Append($read)
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Callvirt, [Mono.Cecil.MethodReference]$getValue[0])
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
+
+$register = [Mono.Cecil.MethodDefinition]::new('Register', [Mono.Cecil.MethodAttributes]'Assembly, Static, HideBySig', $m.TypeSystem.Void)
+$register.Parameters.Add([Mono.Cecil.ParameterDefinition]::new('category', [Mono.Cecil.ParameterAttributes]::None, $categoryCall[0].Operand.ReturnType))
+$helper.Methods.Add($register)
+$reg = $register.Body.GetILProcessor()
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'English')
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'English / Ingl�s')
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'On: English. Desligado: portugu�s brasileiro.')
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldnull)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldnull)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Callvirt, [Mono.Cecil.MethodReference]$createEntry[0])
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Stsfld, $entry)
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
+
+$patch = $init.Body.GetILProcessor()
+$duplicate = $patch.Create([Mono.Cecil.Cil.OpCodes]::Dup)
+$patch.InsertAfter($categoryCall[0], $duplicate)
+$patch.InsertAfter($duplicate, $patch.Create([Mono.Cecil.Cil.OpCodes]::Call, $register))
+ $methods = [Collections.Generic.Dictionary[string,Mono.Cecil.MethodDefinition]]::new([StringComparer]::Ordinal)
 $count = 0
 foreach ($type in $types) {
     if ($type.FullName -cnotmatch '^FortifyTurfWars\.') { continue }
@@ -59,7 +87,7 @@ foreach ($type in $types) {
                 $methods.Add($english,$translation)
                 $body = $translation.Body.GetILProcessor()
                 $original = $body.Create([Mono.Cecil.Cil.OpCodes]::Ldstr,$english)
-                $body.Emit([Mono.Cecil.Cil.OpCodes]::Ldsfld,$field)
+                $body.Emit([Mono.Cecil.Cil.OpCodes]::Call,$useEnglish)
                 $body.Emit([Mono.Cecil.Cil.OpCodes]::Brtrue_S,$original)
                 $body.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr,$portuguese)
                 $body.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
@@ -79,5 +107,6 @@ if (($m.AssemblyReferences.FullName -join '|') -cne ($b.MainModule.AssemblyRefer
 "Textos �nicos: $($methods.Count); ocorr�ncias: $count; assembly: $($b.Name.FullName)"
 $b.Dispose()
 $a.Dispose()
+
 
 
