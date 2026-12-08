@@ -14,7 +14,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.19", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.20", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -34,7 +34,8 @@ namespace TurfWars
         private static PropertyInfo up, gun, go, native, mapRoot, benziesAround;
         private static Battle current;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
-        private static float nextAftermath, nextPursuit;
+        private static readonly Dictionary<IntPtr, PoliceOfficer> testPolice = new Dictionary<IntPtr, PoliceOfficer>();
+        private static float nextAftermath, nextPursuit, nextDistanceCleanup;
         private static object phoneMap;
         private static readonly string[] weapons = {
             "Avatar/Equippables/M1911", "Avatar/Equippables/Revolver", "Avatar/Equippables/PumpShotgun"
@@ -163,6 +164,9 @@ namespace TurfWars
         {
             Cancel();
             ResetParticipants();
+            RestorePolice(true);
+            testPolice.Clear();
+            nextDistanceCleanup = 0;
             nextAftermath = 0;
             phoneMap = null;
         }
@@ -353,7 +357,7 @@ namespace TurfWars
 
         public override void OnUpdate()
         {
-            try { UpdatePolicePursuit(); UpdateAftermath(); ApplyMapColour(); }
+            try { UpdateDistanceCleanup(); UpdatePolicePursuit(); UpdateAftermath(); ApplyMapColour(); }
             catch (Exception ex) { LoggerInstance.Warning("Falha na retirada: " + ex.GetBaseException().Message); }
             var battle = current;
             if (battle == null) return;
@@ -597,7 +601,7 @@ namespace TurfWars
             {
                 var unit = aftermath[i];
                 if (!(go.GetValue(unit.Fighter) is GameObject body) || body == null ||
-                    (Time.unscaledTime >= unit.RemoveAfter && !PoliceInPursuit(unit) && SpectatorDistance(body.transform.position) > 110f))
+                    (Time.unscaledTime >= unit.RemoveAfter && !PoliceInPursuit(unit) && SpectatorDistance(body.transform.position) > CleanupDistance))
                 {
                     aftermath.RemoveAt(i);
                     Release(unit);
@@ -639,18 +643,92 @@ namespace TurfWars
         {
             string blocked = CheckHost();
             if (blocked != null) return blocked;
-            if (current == null) return "Nenhuma disputa ativa.";
-            if (current.Pending) Cancel();
-            else Finish(current);
-            return "Disputa encerrada. Voc� pode tentar outro teste quando houver NPCs dispon�veis." ;
+            Cancel();
+            ResetParticipants();
+            int revived = RestorePolice(true);
+            return $"Teste encerrado. Corpos recolhidos. Policiais restaurados: {revived}.";
         }
 
         private static float SpectatorDistance(Vector3 position)
         {
-            float distance = (float)near.Invoke(null, new object[] { position });
+            float nearest = float.MaxValue;
+            var players = Player.PlayerList;
+            if (players != null)
+                for (int i = 0; i < players.Count; i++)
+                {
+                    var player = players[i];
+                    if (player != null) nearest = Mathf.Min(nearest, Vector3.Distance(player.transform.position, position));
+                }
             var local = Player.Local;
-            return local == null ? distance : Mathf.Min(distance, Vector3.Distance(local.transform.position, position));
+            if (local != null) nearest = Mathf.Min(nearest, Vector3.Distance(local.transform.position, position));
+            return nearest;
         }
+
+        private const float CleanupDistance = 110f;
+
+        private static bool EncounterOutOfRange(Battle battle)
+        {
+            if (SpectatorDistance(battle.Corner) <= CleanupDistance) return false;
+            foreach (var unit in battle.Defenders.Concat(battle.Attackers))
+                if (go.GetValue(unit.Fighter) is GameObject actor && actor != null &&
+                    SpectatorDistance(actor.transform.position) <= CleanupDistance) return false;
+            return battle.Police.Values.All(cop => cop == null ||
+                SpectatorDistance(cop.transform.position) > CleanupDistance);
+        }
+
+        private static int RestorePolice(bool all)
+        {
+            int restored = 0;
+            foreach (var entry in testPolice.ToArray())
+            {
+                var cop = entry.Value;
+                if (cop == null || cop.Health == null)
+                {
+                    testPolice.Remove(entry.Key);
+                    continue;
+                }
+                if (!all && (current != null && current.Police.ContainsKey(entry.Key) ||
+                    SpectatorDistance(cop.transform.position) <= CleanupDistance)) continue;
+                if (!cop.Health.IsDead && !cop.Health.IsKnockedOut)
+                {
+                    if (all) testPolice.Remove(entry.Key);
+                    continue;
+                }
+
+                try
+                {
+                    copsReleaseOfficer?.Invoke(null, new object[] { cop, false });
+                    cop.Health.Revive();
+                    cop.Health.RestoreHealth();
+                    foreach (var encounter in aftermath.Select(unit => unit.Encounter).Where(encounter => encounter != null).Distinct())
+                    {
+                        encounter.Police.Remove(entry.Key);
+                        encounter.PursuitTargets.Remove(entry.Key);
+                    }
+                    testPolice.Remove(entry.Key);
+                    restored++;
+                }
+                catch (Exception ex)
+                {
+                    mod.LoggerInstance.Warning("Falha ao restaurar policial: " + ex.GetBaseException().Message);
+                }
+            }
+            return restored;
+        }
+
+        private static void UpdateDistanceCleanup()
+        {
+            if (Time.unscaledTime < nextDistanceCleanup) return;
+            nextDistanceCleanup = Time.unscaledTime + 1f;
+            var battle = current;
+            if (battle != null && !battle.Pending && EncounterOutOfRange(battle))
+            {
+                Cancel();
+                mod.LoggerInstance.Msg("Disputa recolhida porque todos os jogadores se afastaram.");
+            }
+            RestorePolice(false);
+        }
+
 
         private static void DeathObserved(NPCHealth __instance)
         {
@@ -683,7 +761,9 @@ namespace TurfWars
             foreach (DictionaryEntry entry in (IDictionary)copsBusy.GetValue(null))
             {
                 var officer = Field(entry.Value.GetType(), "Cop").GetValue(entry.Value) as PoliceOfficer;
-                if (officer != null) battle.Police[officer.Pointer] = officer;
+                if (officer == null) continue;
+                battle.Police[officer.Pointer] = officer;
+                testPolice[officer.Pointer] = officer;
             }
         }
 

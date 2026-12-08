@@ -65,3 +65,7 @@ Esta branch parte da versão 0.0.9. O complemento adiciona fuga rápida, reaçã
 ### Teste 0.0.19
 
 Defensores e atacantes procuram seus rivais dentro de 42 m do centro do confronto. O complemento mantém a arma equipada durante a busca e sincroniza a arma escolhida com o inventário do NPC. Armas caídas continuam desativadas.
+
+### Teste 0.0.20
+
+**Encerrar teste** recolhe os corpos e restaura a vida dos NPCs do complemento e dos policiais da disputa. A limpeza também ocorre quando todos os jogadores se afastam mais de 110 m do ponto e dos participantes. O dono do território é preservado.
