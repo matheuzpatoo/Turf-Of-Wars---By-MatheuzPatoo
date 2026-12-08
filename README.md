@@ -38,6 +38,15 @@ O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da pale
 
 Para habilitar as batalhas, copie também `Mods/MatheuzPatoo.TurfWars.Batalhas.dll` para a pasta `Mods` do jogo. O complemento usa a DLL principal 0.0.4.
 
+### App Cheats — 0.0.6
+
+Abra **Cheats** no celular do jogo.
+
+- **Ir para 12:00** ajusta o relógio para o horário da disputa diária. O sorteio continua com a chance normal.
+- **Testar batalha próxima** tenta iniciar um confronto no território rival mais próximo, sem esperar pelo sorteio. Aproxime-se a até 90 m de um território rival e feche o celular depois que o app confirmar o início.
+
+No co-op, os controles ficam disponíveis para o anfitrião.
+
 ## Instalação
 
 1. Use Schedule I IL2CPP com MelonLoader 0.7.3, S1API 3.2.3 (fork do Bars) e o pacote original do Turf Wars 1.4.4.

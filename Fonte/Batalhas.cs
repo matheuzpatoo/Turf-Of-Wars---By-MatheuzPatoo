@@ -9,7 +9,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.5", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Vis�veis", "0.0.6", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -115,7 +115,9 @@ namespace TurfWars
             phoneMap = null;
         }
 
-        private static bool BeforeGangWar()
+        private static bool BeforeGangWar() => StartGangWar(false);
+
+        private static bool StartGangWar(bool test)
         {
             if (current != null) return false;
             string stage = phase.GetValue(null).ToString();
@@ -126,7 +128,9 @@ namespace TurfWars
                 var owned = ((IList)blocks.GetValue(null)).Cast<object>()
                     .Where(x => Convert.ToInt32(owner.GetValue(x)) > 0).ToList();
                 if (owned.Count < 2) return false;
-                object target = owned[Random.Range(0, owned.Count)];
+                object target = test
+                    ? owned.OrderBy(x => (float)near.Invoke(null, new[] { corner.GetValue(x) })).First()
+                    : owned[Random.Range(0, owned.Count)];
 
 
                 object defender = owner.GetValue(target);
@@ -166,6 +170,46 @@ namespace TurfWars
             }
         }
 
+        internal static string JumpToNoon()
+        {
+            string blocked = CheckHost();
+            if (blocked != null) return blocked;
+            try
+            {
+                S1API.GameTime.TimeManager.SetTime(1200);
+                return "Hora ajustada para 12:00. A disputa di�ria segue a chance normal.";
+            }
+            catch (Exception ex)
+            {
+                mod.LoggerInstance.Warning("Cheats: " + ex.GetBaseException().Message);
+                return "N�o foi poss�vel alterar a hora agora.";
+            }
+        }
+
+        internal static string TestNearby()
+        {
+            string blocked = CheckHost();
+            if (blocked != null) return blocked;
+            if (current != null) return "J� existe uma batalha acontecendo.";
+            if (!CanStartNear()) return "Aproxime-se de um territ�rio rival. � preciso haver pelo menos dois territ�rios de NPCs.";
+            StartGangWar(true);
+            return current != null ? "Batalha iniciada. Feche o celular para ver o confronto."
+                : "A batalha n�o iniciou. Verifique se h� NPCs dispon�veis e se voc� j� est� em outro confronto.";
+        }
+
+        private static string CheckHost()
+        {
+            if (mod == null || api == null || turf == null || near == null) return "O complemento n�o est� dispon�vel.";
+            if ((bool)Property(api, "IsGuest").GetValue(null)) return "S� o anfitri�o pode usar o Cheats.";
+            if (!(bool)Property(turf, "Ready").GetValue(null)) return "Carregue um save e aguarde o Turf Wars iniciar.";
+            return null;
+        }
+
+        private static bool CanStartNear()
+        {
+            var owned = ((IList)blocks.GetValue(null)).Cast<object>().Where(x => Convert.ToInt32(owner.GetValue(x)) > 0).ToList();
+            return owned.Count >= 2 && owned.Any(x => (float)near.Invoke(null, new[] { corner.GetValue(x) }) <= VisibleRange);
+        }
         private static void Spawn(List<Combatant> side, object crew, Vector3 centre, int direction)
         {
             int count = Random.Range(2, 7);
