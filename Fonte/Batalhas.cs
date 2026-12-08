@@ -17,7 +17,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.33", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.34", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -44,6 +44,7 @@ namespace TurfWars
         private static int scheduleDay = -1, lastGameMinute = -1, scheduledMask;
         private static float nextScheduleCheck, nextScheduleAttempt;
         private static bool ready, initializationPending;
+        private static bool waitingForPlayerLogged;
         private static float nextUpdateWarning;
         private static int nextBattleId, nextNpcId;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
@@ -110,8 +111,7 @@ namespace TurfWars
         private void InitializeBattles()
         {
             initializationPending = false;
-            OpenTraceFile();
-            Trace("mod.init", detail: "version=0.0.33");
+            Trace("mod.init.save_loaded", detail: "version=0.0.34");
             try
             {
                 Bind();
@@ -654,10 +654,29 @@ namespace TurfWars
         {
             if (initializationPending)
             {
-                InitializeBattles();
+                CheckInitialization();
                 return;
             }
-            if (!ready) return;
+            if (ready) UpdateBattles();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void CheckInitialization()
+        {
+            if (!waitingForPlayerLogged)
+            {
+                waitingForPlayerLogged = true;
+                OpenTraceFile();
+                Trace("mod.init.waiting_for_save", detail: "version=0.0.34");
+            }
+
+            if (Player.Local == null) return;
+            InitializeBattles();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void UpdateBattles()
+        {
             try { UpdateWarSchedule(); }
             catch (Exception ex) { ReportUpdateError("Falha no agendamento de guerras", ex); }
             try { UpdateTerritoryLogs(); }
