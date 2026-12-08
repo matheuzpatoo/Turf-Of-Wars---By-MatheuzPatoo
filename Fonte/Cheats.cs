@@ -24,10 +24,12 @@ namespace TurfWars
             var status = UIFactory.Text("CheatsStatus", "Vá para perto de um território rival para testar a batalha.", panel.transform, 16, TextAnchor.UpperCenter, FontStyle.Normal);
             status.color = Color.white;
             status.horizontalOverflow = HorizontalWrapMode.Wrap;
-            Place(status.rectTransform, -262, 116);
-            AddButton(panel.transform, "Ir para 11:50", -74, () => status.text = Battles.JumpTo1150());
-            AddButton(panel.transform, "Testar batalha próxima", -132, () => status.text = Battles.TestNearby());
-            AddButton(panel.transform, "Encerrar teste", -190, () => status.text = Battles.ResetTest());
+            Place(status.rectTransform, -330, 76);
+            AddButton(panel.transform, "Ir para 09:55", -66, () => status.text = Battles.JumpToTime(955));
+            AddButton(panel.transform, "Ir para 14:55", -118, () => status.text = Battles.JumpToTime(1455));
+            AddButton(panel.transform, "Ir para 20:55", -170, () => status.text = Battles.JumpToTime(2055));
+            AddButton(panel.transform, "Testar batalha próxima", -222, () => status.text = Battles.TestNearby());
+            AddButton(panel.transform, "Encerrar teste", -274, () => status.text = Battles.ResetTest());
         }
 
         private static void AddButton(Transform parent, string caption, float top, Action action)

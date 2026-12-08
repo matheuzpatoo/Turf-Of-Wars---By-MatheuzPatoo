@@ -16,7 +16,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.31", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.32", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -37,6 +37,11 @@ namespace TurfWars
         private static FieldInfo blocks, owner, corner, blockName, phase, activeBlock, own, weapon, markers, copsBusy;
         private static PropertyInfo up, gun, go, native, mapRoot, benziesAround;
         private static Battle current, retreat;
+        private static MethodInfo gameDay, gameMinute;
+        private static readonly int[] warHours = { 600, 900, 1260 };
+        private static readonly Queue<int> scheduledWars = new Queue<int>();
+        private static int scheduleDay = -1, lastGameMinute = -1, scheduledMask;
+        private static float nextScheduleCheck, nextScheduleAttempt;
         private static bool ready;
         private static float nextUpdateWarning;
         private static int nextBattleId, nextNpcId;
@@ -100,7 +105,7 @@ namespace TurfWars
             try
             {
                 OpenTraceFile();
-                Trace("mod.init", detail: "version=0.0.31");
+                Trace("mod.init", detail: "version=0.0.32");
                 Bind();
                 Patch(turf, "GangWar", nameof(BeforeGangWar));
                 Patch(turf, "StageNearest", nameof(AllowStaging));
@@ -166,6 +171,8 @@ namespace TurfWars
             attackObject = Method(fighter, "AttackGo");
             map = T("FortifyTurfWars.TurfMap");
             world = T("FortifyTurfWars.World");
+            gameDay = Method(world, "Day");
+            gameMinute = Method(world, "Minute");
             gate = T("Schedule2.Game.Gate");
             api = T("S2_TW.FybCommon.FortifyApi");
             nearestPlayer = Method(world, "NearestPlayer"); attackPlayer = fighter.GetMethod("Attack", Members, null, new[] { typeof(Player) }, null) ?? throw new MissingMethodException("Fighter.Attack"); endFight = Method(turf, "EndFight"); near = Method(turf, "Near"); recruit = Method(turf, "Recruit"); navPoint = Method(world, "NavPoint"); covered = Method(world, "Covered");
@@ -325,9 +332,50 @@ namespace TurfWars
             nextDistanceCleanup = 0;
             nextAftermath = 0;
             phoneMap = null;
+            scheduleDay = lastGameMinute = -1;
+            scheduledMask = 0;
+            nextScheduleCheck = nextScheduleAttempt = 0f;
+            scheduledWars.Clear();
         }
 
-        private static bool BeforeGangWar() => StartGangWar(false);
+        private static bool BeforeGangWar() => false;
+
+        private static void UpdateWarSchedule()
+        {
+            if (Time.unscaledTime < nextScheduleCheck) return;
+            nextScheduleCheck = Time.unscaledTime + 0.25f;
+            if (CheckHost() != null) return;
+            int day = (int)gameDay.Invoke(null, null);
+            int minute = (int)gameMinute.Invoke(null, null);
+            if (scheduleDay != day)
+            {
+                scheduleDay = day;
+                lastGameMinute = minute - 1;
+                scheduledMask = 0;
+            }
+
+            for (int i = 0; i < warHours.Length; i++)
+            {
+                int slot = warHours[i];
+                int flag = 1 << i;
+                if ((scheduledMask & flag) != 0 || lastGameMinute >= slot || minute < slot) continue;
+                scheduledMask |= flag;
+                scheduledWars.Enqueue(slot);
+                Trace("battle.schedule.queued", detail: $"day={day} time={slot / 60:D2}:00 pending={scheduledWars.Count}");
+            }
+            lastGameMinute = minute;
+
+            if (scheduledWars.Count == 0 || current != null || retreat != null ||
+                Time.unscaledTime < nextScheduleAttempt) return;
+            string stage = phase.GetValue(null).ToString();
+            if (stage != "None" && stage != "Staged") return;
+            nextScheduleAttempt = Time.unscaledTime + 5f;
+            if (StartGangWar(false))
+            {
+                int slot = scheduledWars.Dequeue();
+                Trace("battle.schedule.started", detail: $"time={slot / 60:D2}:00 pending={scheduledWars.Count}");
+            }
+        }
 
         private static bool StartGangWar(bool test)
         {
@@ -338,13 +386,13 @@ namespace TurfWars
                 return false;
             }
             string stage = phase.GetValue(null).ToString();
-            if (stage != "None" && stage != "Staged") return true;
+            if (stage != "None" && stage != "Staged") return false;
 
             try
             {
                 var owned = ((IList)blocks.GetValue(null)).Cast<object>()
                     .Where(x => Convert.ToInt32(owner.GetValue(x)) is >= 1 and <= 3).ToList();
-                if (owned.Count < 2) { Trace("battle.request.rejected", detail: $"reason=territories count={owned.Count}"); return false; }
+                if (owned.Count == 0) { Trace("battle.request.rejected", detail: "reason=no_rival_territory"); return false; }
                 object target = test
                     ? owned.OrderBy(x => (float)near.Invoke(null, new[] { corner.GetValue(x) })).First()
                     : owned[Random.Range(0, owned.Count)];
@@ -370,19 +418,20 @@ namespace TurfWars
                         current = battle;
                         Trace("battle.pending", battle, detail: $"deadline={battle.PendingUntil:F2}");
                         ApplyMapColour();
+                        return true;
                     }
                     return false;
                 }
 
-                BeginCombat(battle);
+                bool started = BeginCombat(battle);
                 ApplyMapColour();
-                return false;
+                return started;
             }
             catch (Exception ex)
             {
                 Cancel("start_exception");
                 mod.LoggerInstance.Warning("Falha ao iniciar disputa visível: " + ex);
-                return true;
+                return false;
             }
         }
 
@@ -452,16 +501,18 @@ namespace TurfWars
             return positions;
         }
 
-        internal static string JumpTo1150()
+        internal static string JumpToTime(int clockTime)
         {
             Trace("cheats.request", detail: $"action={System.Reflection.MethodBase.GetCurrentMethod().Name}");
             string blocked = CheckHost();
             if (blocked != null) { Trace("cheats.rejected", detail: blocked); return blocked; }
             try
             {
-                S1API.GameTime.TimeManager.SetTime(1150);
-                Trace("cheats.time.changed", detail: "time=11:50");
-                return "Hora ajustada para 11:50. A disputa diária segue a chance normal.";
+                S1API.GameTime.TimeManager.SetTime(clockTime);
+                lastGameMinute = clockTime / 100 * 60 + clockTime % 100;
+                string formatted = $"{clockTime / 100:D2}:{clockTime % 100:D2}";
+                Trace("cheats.time.changed", detail: $"time={formatted}");
+                return $"Hora ajustada para {formatted}.";
             }
             catch (Exception ex)
             {
@@ -578,6 +629,8 @@ namespace TurfWars
         public override void OnUpdate()
         {
             if (!ready) return;
+            try { UpdateWarSchedule(); }
+            catch (Exception ex) { ReportUpdateError("Falha no agendamento de guerras", ex); }
             try { UpdateTerritoryLogs(); }
             catch (Exception ex) { ReportUpdateError("Falha no rastreamento de territórios", ex); }
             try { LogParticipantPositions(); }
