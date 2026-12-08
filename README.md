@@ -23,9 +23,9 @@ Tradução para português brasileiro do **Turf Wars 1.4.4**, mod da Wood Studio
 
 A interface do celular, o mapa, o ranking, os menus da gangue e os principais avisos foram traduzidos. O idioma padrão é **português brasileiro**.
 
-Na versão **0.0.3**, com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → TurfWars - By MatheuzPatoo → Idioma / Language** no celular. Escolha **PTBR** ou **English** na lista. A escolha é salva pelo Mod Settings.
+Na versão **0.0.4**, com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → TurfWars - By MatheuzPatoo → Idioma / Language** no celular. Escolha **PTBR** ou **English** na lista. A escolha é salva pelo Mod Settings.
 
-A cor anteriormente exibida como **Verde-azulado** agora aparece como **Azul**.
+O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em PT-BR, Verde-azulado, Prata e Dourado aparecem como **Azul**, **Cinza** e **Amarelo**.
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
 

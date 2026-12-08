@@ -41,13 +41,13 @@ type a name|digite um nome
    (leave it empty to just go by "You")|   (deixe em branco para aparecer como "Voc�")
 Colours: |Cores: 
 Enter saves, Esc cancels, arrows change colour|Enter salva, Esc cancela e as setas mudam a cor
-Gold|Dourado
+Gold|Amarelo
 Orange|Laranja
 Purple|Roxo
 Pink|Rosa
 Teal|Azul
 White|Branco
-Silver|Prata
+Silver|Cinza
 Black|Preto
 You|Voc�
 you|voc�

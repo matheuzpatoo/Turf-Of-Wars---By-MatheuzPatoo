@@ -31,7 +31,7 @@ if ($categoryCall.Count -ne 1 -or $createEntry.Count -ne 1 -or $getValue.Count -
 $displayName = 'TurfWars - By MatheuzPatoo'
 $metadata = $a.CustomAttributes | Where-Object { $_.AttributeType.FullName -ceq 'MelonLoader.MelonInfoAttribute' } | Select-Object -First 1
 $metadata.ConstructorArguments[1] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, $displayName)
-$metadata.ConstructorArguments[2] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, '0.0.3')
+$metadata.ConstructorArguments[2] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, '0.0.4')
 $metadata.ConstructorArguments[3] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, 'MatheuzPatoo')
 
 $enumBase = [Mono.Cecil.TypeReference]::new('System', 'Enum', $m, $m.TypeSystem.CoreLibrary)
@@ -101,7 +101,7 @@ foreach ($type in $types) {
             if ($ins.OpCode.Code -ne 'Ldstr') { continue }
             $english = [string]$ins.Operand
             if (($english -ceq 'Turf Wars' -and $method.Name -in 'Build','Boot') -or
-                ($english -ceq 'Turf' -and $method.Name -ceq 'get_AppTitle')) {
+                ($english -ceq 'Turf' -and $method.Name -cin 'get_AppTitle','get_IconLabel')) {
                 $ins.Operand = $displayName
                 continue
             }
@@ -112,7 +112,7 @@ foreach ($type in $types) {
                 $portuguese = 'Renomear'
             } elseif (!$lookup.TryGetValue($english,[ref]$portuguese)) { continue }
             if ($english -ceq 'Turf Wars' -and $method.Name -ne 'Build') { continue }
-            if ($english -ceq 'Turf' -and $method.Name -notin 'get_AppTitle','get_IconLabel') { continue }
+            if ($english -ceq 'Turf') { continue }
             if (!$methods.ContainsKey($english)) {
                 $translation = [Mono.Cecil.MethodDefinition]::new("Text$($methods.Count)", [Mono.Cecil.MethodAttributes]'Assembly, Static, HideBySig', $m.TypeSystem.String)
                 $helper.Methods.Add($translation)
