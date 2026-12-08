@@ -29,14 +29,16 @@ O título e o ícone do app exibem **TurfWars - By MatheuzPatoo**. Na paleta em 
 
 O painel do Turf Wars é reconstruído ao detectar a mudança. Os textos da paleta também acompanham o idioma selecionado.
 
-### Batalhas visíveis entre gangues — 0.0.7
+### Batalhas visíveis entre gangues — 0.0.8
 
 - Quando a disputa sorteada acontece a até **90 m** de um jogador, os NPCs entram em combate. De longe, o marcador pisca por **10 segundos**. Se um jogador entrar no raio durante o aviso e houver posições livres para os NPCs, a disputa vira um confronto visível. Se ninguém chegar a tempo, a tomada é simulada.
 - Cada lado sorteia **2 a 6 integrantes**, com armas variadas e cargas iniciais diferentes. Os integrantes usam as roupas do jogo. O complemento procura posições livres e verifica a linha de visão antes de selecionar um alvo.
 - O marcador do ponto alterna entre as duas cores durante o confronto.
-- A gangue atacante só conquista o ponto se todos os defensores morrerem e pelo menos um atacante sobreviver. Se o prazo de um minuto terminar sem eliminação total, a posse continua com o defensor.
+- A gangue atacante só conquista o ponto se todos os defensores morrerem e pelo menos um atacante sobreviver. Se os dois lados perderem a capacidade de lutar, a posse continua com o defensor. O confronto visível deixou de ter o limite de um minuto.
 
 Para habilitar as batalhas, copie também `Mods/MatheuzPatoo.TurfWars.Batalhas.dll` para a pasta `Mods` do jogo. O complemento usa a DLL principal 0.0.4.
+
+Durante a disputa, os NPCs tentam se reagrupar, atacar pelos lados e mudar de posição. Se virem um jogador a curta distância, podem atacar. Após o combate, os sobreviventes tentam fugir e reagem se forem seguidos. Corpos e sobreviventes são liberados quando ficam a mais de **110 m** dos jogadores.
 
 ### App Cheats — 0.0.6
 
