@@ -45,7 +45,7 @@ Gold|Dourado
 Orange|Laranja
 Purple|Roxo
 Pink|Rosa
-Teal|Verde-azulado
+Teal|Azul
 White|Branco
 Silver|Prata
 Black|Preto

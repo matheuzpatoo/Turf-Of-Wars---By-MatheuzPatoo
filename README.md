@@ -1,4 +1,4 @@
-# Turf Of Wars – By MatheuzPatoo
+# TurfWars - By MatheuzPatoo
 
 Tradução para português brasileiro do **Turf Wars 1.4.4**, mod da Wood Studios para Schedule I.
 
@@ -23,7 +23,9 @@ Tradução para português brasileiro do **Turf Wars 1.4.4**, mod da Wood Studio
 
 A interface do celular, o mapa, o ranking, os menus da gangue e os principais avisos foram traduzidos. O idioma padrão é **português brasileiro**.
 
-Com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → Turf Wars → English / Inglês** no celular do jogo. Ligue a opção para usar inglês e desligue para usar português brasileiro. A escolha é salva pelo Mod Settings.
+Na versão **0.0.2**, com o [Mod Settings](https://thunderstore.io/c/schedule-i/p/WoodStudios/Mod_Settings/) instalado, abra **Mods → TurfWars - By MatheuzPatoo → Idioma / Language** no celular. Escolha **PTBR** ou **English** na lista. A escolha é salva pelo Mod Settings.
+
+A cor anteriormente exibida como **Verde-azulado** agora aparece como **Azul**.
 
 As novas mensagens usam o idioma escolhido. Textos fixos de telas que já foram montadas podem precisar que o save seja recarregado. O teste no jogo está pendente.
 

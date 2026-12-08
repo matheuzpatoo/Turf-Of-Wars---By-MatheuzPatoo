@@ -1,4 +1,4 @@
-param([string]$Game, [string]$Output)
+param([string]$Game, [string]$Output, [string]$OriginalDll = (Join-Path $Game 'Mods/FortifyYourBase.TurfWars.dll'))
 $ErrorActionPreference = 'Stop'
 Add-Type -Path (Join-Path $Game 'MelonLoader/net6/Mono.Cecil.dll')
 $resolver = [Mono.Cecil.DefaultAssemblyResolver]::new()
@@ -9,7 +9,7 @@ $runtime = Get-ChildItem 'C:\Program Files\dotnet\shared\Microsoft.NETCore.App' 
 if ($runtime) { $resolver.AddSearchDirectory($runtime.FullName) }
 $parameters = [Mono.Cecil.ReaderParameters]::new()
 $parameters.AssemblyResolver = $resolver
-$a = [Mono.Cecil.AssemblyDefinition]::ReadAssembly((Join-Path $Game 'Mods/FortifyYourBase.TurfWars.dll'), $parameters)
+$a = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($OriginalDll, $parameters)
 $m = $a.MainModule
 $types = @($m.GetTypes())
 if($types.FullName -contains 'FortifyTurfWars.Localization') { throw 'Use a DLL original como entrada.' }
@@ -28,7 +28,31 @@ $refs = @($m.GetMemberReferences())
 $getValue = @($refs | Where-Object FullName -CEQ '!0 MelonLoader.MelonPreferences_Entry`1<System.Boolean>::get_Value()')
 if ($categoryCall.Count -ne 1 -or $createEntry.Count -ne 1 -or $getValue.Count -ne 1) { throw 'A API de prefer�ncias n�o corresponde � DLL esperada.' }
 
-$entry = [Mono.Cecil.FieldDefinition]::new('EnglishPreference', [Mono.Cecil.FieldAttributes]'Private, Static', $getValue[0].DeclaringType)
+$displayName = 'TurfWars - By MatheuzPatoo'
+$metadata = $a.CustomAttributes | Where-Object { $_.AttributeType.FullName -ceq 'MelonLoader.MelonInfoAttribute' } | Select-Object -First 1
+$metadata.ConstructorArguments[1] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, $displayName)
+$metadata.ConstructorArguments[2] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, '0.0.2')
+$metadata.ConstructorArguments[3] = [Mono.Cecil.CustomAttributeArgument]::new($m.TypeSystem.String, 'MatheuzPatoo')
+
+$enumBase = [Mono.Cecil.TypeReference]::new('System', 'Enum', $m, $m.TypeSystem.CoreLibrary)
+$language = [Mono.Cecil.TypeDefinition]::new('FortifyTurfWars', 'Language', [Mono.Cecil.TypeAttributes]'Public, Sealed', $enumBase)
+$m.Types.Add($language)
+$value = [Mono.Cecil.FieldDefinition]::new('value__', [Mono.Cecil.FieldAttributes]'Public, SpecialName, RTSpecialName', $m.TypeSystem.Int32)
+$language.Fields.Add($value)
+$ordinal = 0
+foreach ($name in @('PTBR', 'English')) {
+    $choice = [Mono.Cecil.FieldDefinition]::new($name, [Mono.Cecil.FieldAttributes]'Public, Static, Literal, HasDefault', $language)
+    $choice.Constant = [int]$ordinal
+    $language.Fields.Add($choice)
+    $ordinal++
+}
+$preferenceType = [Mono.Cecil.GenericInstanceType]::new($getValue[0].DeclaringType.ElementType)
+$preferenceType.GenericArguments.Add($language)
+$readLanguage = [Mono.Cecil.MethodReference]::new('get_Value', $getValue[0].ReturnType, $preferenceType)
+$readLanguage.HasThis = $true
+$createLanguage = [Mono.Cecil.GenericInstanceMethod]::new($createEntry[0].ElementMethod)
+$createLanguage.GenericArguments.Add($language)
+$entry = [Mono.Cecil.FieldDefinition]::new('LanguagePreference', [Mono.Cecil.FieldAttributes]'Private, Static', $preferenceType)
 $helper.Fields.Add($entry)
 $useEnglish = [Mono.Cecil.MethodDefinition]::new('UseEnglish', [Mono.Cecil.MethodAttributes]'Private, Static, HideBySig', $m.TypeSystem.Boolean)
 $helper.Methods.Add($useEnglish)
@@ -39,7 +63,9 @@ $il.Emit([Mono.Cecil.Cil.OpCodes]::Brtrue_S, $read)
 $il.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
 $il.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
 $il.Append($read)
-$il.Emit([Mono.Cecil.Cil.OpCodes]::Callvirt, [Mono.Cecil.MethodReference]$getValue[0])
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Callvirt, $readLanguage)
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_1)
+$il.Emit([Mono.Cecil.Cil.OpCodes]::Ceq)
 $il.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
 
 $register = [Mono.Cecil.MethodDefinition]::new('Register', [Mono.Cecil.MethodAttributes]'Assembly, Static, HideBySig', $m.TypeSystem.Void)
@@ -47,15 +73,15 @@ $register.Parameters.Add([Mono.Cecil.ParameterDefinition]::new('category', [Mono
 $helper.Methods.Add($register)
 $reg = $register.Body.GetILProcessor()
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
-$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'English')
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'Language')
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
-$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'English / Ingl�s')
-$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'On: English. Desligado: portugu�s brasileiro.')
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'Idioma / Language')
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldstr, 'PTBR ou English.')
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldnull)
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ldnull)
-$reg.Emit([Mono.Cecil.Cil.OpCodes]::Callvirt, [Mono.Cecil.MethodReference]$createEntry[0])
+$reg.Emit([Mono.Cecil.Cil.OpCodes]::Callvirt, $createLanguage)
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Stsfld, $entry)
 $reg.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
 
@@ -73,6 +99,11 @@ foreach ($type in $types) {
         foreach ($ins in $method.Body.Instructions) {
             if ($ins.OpCode.Code -ne 'Ldstr') { continue }
             $english = [string]$ins.Operand
+            if (($english -ceq 'Turf Wars' -and $method.Name -in 'Build','Boot') -or
+                ($english -ceq 'Turf' -and $method.Name -ceq 'get_AppTitle')) {
+                $ins.Operand = $displayName
+                continue
+            }
             $portuguese = ''
             if ($english -ceq 'Rename' -and $method.FullName -match 'TurfApp::BuildCrew') {
                 $rename++
@@ -107,6 +138,7 @@ if (($m.AssemblyReferences.FullName -join '|') -cne ($b.MainModule.AssemblyRefer
 "Textos �nicos: $($methods.Count); ocorr�ncias: $count; assembly: $($b.Name.FullName)"
 $b.Dispose()
 $a.Dispose()
+
 
 
 
