@@ -14,7 +14,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.22", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Batalhas Visíveis", "0.0.23", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -33,6 +33,8 @@ namespace TurfWars
         private static FieldInfo blocks, owner, corner, blockName, phase, activeBlock, own, weapon, markers, copsBusy;
         private static PropertyInfo up, gun, go, native, mapRoot, benziesAround;
         private static Battle current, retreat;
+        private static bool ready;
+        private static float nextUpdateWarning;
         private static readonly List<Combatant> aftermath = new List<Combatant>();
         private static readonly Dictionary<IntPtr, PoliceOfficer> testPolice = new Dictionary<IntPtr, PoliceOfficer>();
         private static float nextAftermath, nextPursuit, nextDistanceCleanup, nextExteriorCheck;
@@ -89,7 +91,12 @@ namespace TurfWars
                 Patch(map, "Fill", nameof(AfterMap), true);
                 Patch(typeof(CombatBehaviour), "ClearWeapon", nameof(KeepCombatWeapon));
                 Patch(typeof(CombatBehaviour), "SetWeaponRaised", nameof(KeepWeaponRaised));
-                Patch(typeof(CombatBehaviour), "SetDestination", nameof(LimitNativeDestination));
+                Patch(typeof(CombatBehaviour), "SetDestination", nameof(LimitNativeDestination),
+                    arguments: new[] { typeof(Vector3), typeof(bool), typeof(float) });
+                Patch(typeof(NPC), "SetVisible", nameof(AllowNativeHide),
+                    arguments: new[] { typeof(bool), typeof(bool) });
+                Patch(typeof(Il2CppScheduleOne.Cartel.CartelGoon), "Despawn", nameof(AllowGoonDespawn),
+                    arguments: Type.EmptyTypes);
                 foreach (var destination in typeof(NPCMovement).GetMethods(Members).Where(method =>
                     method.Name == "SetDestination" && method.GetParameters().Length > 0))
                 {
@@ -102,11 +109,13 @@ namespace TurfWars
                 Patch(info, "Colour", nameof(PoliceColour), true);
                 Patch(info, "Name", nameof(PoliceName), true);
                 Patch(info, "Title", nameof(PoliceName), true);
+                ready = true;
+                LoggerInstance.Msg("Proteção de visibilidade das batalhas ativa.");
             }
             catch (Exception ex)
             {
                 HarmonyInstance.UnpatchSelf();
-                LoggerInstance.Error("Batalhas visíveis indisponíveis: " + ex.GetBaseException().Message);
+                LoggerInstance.Error("Batalhas visíveis indisponíveis: " + ex);
             }
         }
 
@@ -145,10 +154,13 @@ namespace TurfWars
         private static PropertyInfo Property(Type type, string name) =>
             type.GetProperty(name, Members) ?? throw new MissingMemberException(type.FullName, name);
 
-        private void Patch(Type type, string target, string patch, bool postfix = false)
+        private void Patch(Type type, string target, string patch, bool postfix = false, Type[] arguments = null)
         {
+            var original = arguments == null ? Method(type, target) :
+                type.GetMethod(target, Members, null, arguments, null) ??
+                throw new MissingMethodException(type.FullName, target);
             var hook = new HarmonyMethod(Method(typeof(Battles), patch));
-            HarmonyInstance.Patch(Method(type, target), prefix: postfix ? null : hook, postfix: postfix ? hook : null);
+            HarmonyInstance.Patch(original, prefix: postfix ? null : hook, postfix: postfix ? hook : null);
         }
 
         private static bool AllowNormalCombat() => (current == null || current.Pending) && retreat == null;
@@ -166,6 +178,12 @@ namespace TurfWars
 
         private static bool AllowDespawn(object __instance) =>
             !ProtectActor(go.GetValue(__instance) as GameObject);
+
+        private static bool AllowNativeHide(NPC __instance, bool __0) =>
+            __0 || !ProtectActor(__instance.gameObject);
+
+        private static bool AllowGoonDespawn(Il2CppScheduleOne.Cartel.CartelGoon __instance) =>
+            !ProtectActor(__instance.gameObject);
 
         private static bool ProtectActor(GameObject target) =>
             target != null && (aftermath.Any(unit => target == go.GetValue(unit.Fighter) as GameObject) ||
@@ -337,7 +355,7 @@ namespace TurfWars
 
         private static string CheckHost()
         {
-            if (mod == null || api == null || turf == null || near == null) return "O complemento não está disponível.";
+            if (!ready) return "O complemento não está disponível.";
             if ((bool)Property(api, "IsGuest").GetValue(null)) return "Só o anfitrião pode usar o Cheats.";
             if (!(bool)Property(turf, "Ready").GetValue(null)) return "Carregue um save e aguarde o Turf Wars iniciar.";
             return null;
@@ -421,8 +439,9 @@ namespace TurfWars
 
         public override void OnUpdate()
         {
+            if (!ready) return;
             try { UpdateDistanceCleanup(); GuardExterior(); UpdatePolicePursuit(); UpdateAftermath(); ApplyMapColour(); }
-            catch (Exception ex) { LoggerInstance.Warning("Falha na retirada: " + ex.GetBaseException().Message); }
+            catch (Exception ex) { ReportUpdateError("Falha na retirada", ex); }
             var battle = current;
             if (battle == null) return;
             try
@@ -458,9 +477,9 @@ namespace TurfWars
                 bool attackersEliminated = battle.Attackers.All(IsDead);
                 var police = battle.Police.Values.Where(PoliceUp).ToList();
                 var attackerCanTake = defendersEliminated && attackers.Count > 0;
-                var policeCanTake = police.Count > 0 && defenders.Count == 0 && attackers.Count == 0;
+                var policeCanTake = police.Count > 0 && defendersEliminated && attackersEliminated;
                 if (policeCanTake || attackerCanTake || attackersEliminated ||
-                    (defenders.Count == 0 && attackers.Count == 0))
+                    (defendersEliminated && attackersEliminated))
                 {
                     battle.Winner = policeCanTake ? Enum.ToObject(crewId, PoliceOwner) :
                         attackerCanTake ? battle.Attacker : null;
@@ -490,9 +509,15 @@ namespace TurfWars
             }
             catch (Exception ex)
             {
-                Cancel();
-                LoggerInstance.Warning("Disputa visível encerrada: " + ex.GetBaseException().Message);
+                ReportUpdateError("Falha ao atualizar a disputa", ex);
             }
+        }
+
+        private static void ReportUpdateError(string context, Exception error)
+        {
+            if (Time.unscaledTime < nextUpdateWarning) return;
+            nextUpdateWarning = Time.unscaledTime + 5f;
+            mod.LoggerInstance.Warning(context + ": " + error);
         }
 
         private static bool IsUp(Combatant unit) => (bool)up.GetValue(unit.Fighter);
@@ -714,7 +739,13 @@ namespace TurfWars
         private static void KeepParticipantVisible(Combatant unit)
         {
             var npc = Native(unit);
-            if (npc != null && !npc.isVisible)
+            if (npc == null) return;
+            if (npc.Avatar != null)
+            {
+                npc.Avatar._cullingRange = Mathf.Max(npc.Avatar._cullingRange, 160f);
+                npc.Avatar._visibilityRangeSqr = Mathf.Max(npc.Avatar._visibilityRangeSqr, 25600f);
+            }
+            if (!npc.isVisible)
                 npc.SetVisible(true, (bool)Property(api, "IsHost").GetValue(null));
         }
 
