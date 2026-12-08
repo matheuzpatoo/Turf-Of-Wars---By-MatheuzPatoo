@@ -24,18 +24,27 @@ namespace TurfWars
             var status = UIFactory.Text("CheatsStatus", "Vá para perto de um território rival para testar a batalha.", panel.transform, 16, TextAnchor.UpperCenter, FontStyle.Normal);
             status.color = Color.white;
             status.horizontalOverflow = HorizontalWrapMode.Wrap;
-            Place(status.rectTransform, -330, 76);
-            AddButton(panel.transform, "Ir para 09:55", -66, () => status.text = Battles.JumpToTime(955));
-            AddButton(panel.transform, "Ir para 14:55", -118, () => status.text = Battles.JumpToTime(1455));
-            AddButton(panel.transform, "Ir para 20:55", -170, () => status.text = Battles.JumpToTime(2055));
-            AddButton(panel.transform, "Testar batalha próxima", -222, () => status.text = Battles.TestNearby());
-            AddButton(panel.transform, "Encerrar teste", -274, () => status.text = Battles.ResetTest());
+            Place(status.rectTransform, -325, 66);
+            AddButton(panel.transform, "09:55", -60, () => status.text = Battles.JumpToTime(955), 0);
+            AddButton(panel.transform, "14:55", -60, () => status.text = Battles.JumpToTime(1455), 1);
+            AddButton(panel.transform, "20:55", -60, () => status.text = Battles.JumpToTime(2055), 2);
+            AddButton(panel.transform, "Testar batalha próxima", -103, () => status.text = Battles.TestNearby());
+            AddButton(panel.transform, "Encerrar teste", -146, () => status.text = Battles.ResetTest());
+            AddButton(panel.transform, "Atacantes (coord.)", -189, () => status.text = Battles.MarkPosition("atacantes"));
+            AddButton(panel.transform, "Defensores (coord.)", -232, () => status.text = Battles.MarkPosition("defensores"));
+            AddButton(panel.transform, "Ponto de encontro (coord.)", -275, () => status.text = Battles.MarkPosition("encontro"));
         }
-
-        private static void AddButton(Transform parent, string caption, float top, Action action)
+        private static void AddButton(Transform parent, string caption, float top, Action action, int column = -1)
         {
             var panel = UIFactory.Panel(caption, parent, new Color(0.18f, 0.29f, 0.43f), null, null, true);
-            Place(panel.GetComponent<RectTransform>(), top, 46);
+            var rect = panel.GetComponent<RectTransform>();
+            Place(rect, top, 38);
+            if (column >= 0)
+            {
+                rect.anchorMin = new Vector2(column / 3f, 1);
+                rect.anchorMax = new Vector2((column + 1) / 3f, 1);
+                rect.sizeDelta = new Vector2(-12, 38);
+            }
             var label = UIFactory.Text("Label", caption, panel.transform, 17, TextAnchor.MiddleCenter, FontStyle.Bold);
             label.color = Color.white;
             label.raycastTarget = false;

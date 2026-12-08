@@ -1,6 +1,6 @@
 # TurfWars - Complemento de Batalhas
 
-**Versão atual (`main`): 0.0.36 — Complemento de Batalhas.** Testada em confrontos visíveis em Northtown e Downtown, e em uma tomada à distância em Westville.
+**Versão atual (`main`): 0.0.37 — Complemento de Batalhas.** Adiciona os marcadores de coordenadas ao Cheats.
 
 Adições de MatheuzPatoo para o **TurfWars 1.4.4 IL2CPP** da Wood Studios, para Schedule I.
 
@@ -20,3 +20,7 @@ A [tradução PT-BR](https://github.com/matheuzpatoo/TurfWars-PT-BR) é opcional
 - Indicador no mapa durante a disputa e a retirada.
 - App **Cheats** com atalhos para **09:55**, **14:55** e **20:55**, teste de batalha próxima e encerramento manual.
 - Logs persistentes em `UserData\TurfWars\Logs`, incluindo posições, mudanças de estado e ocupação dos territórios.
+
+## Marcar pontos de batalha
+
+No Cheats, use **Atacantes (coord.)**, **Defensores (coord.)** ou **Ponto de encontro (coord.)** no local desejado. Cada botão copia XYZ, o território mais próximo e a distância ao ponto do território. O mesmo registro aparece no log como `cheats.position.marked`.

@@ -17,7 +17,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Complemento de Batalhas", "0.0.36", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Complemento de Batalhas", "0.0.37", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -115,7 +115,7 @@ namespace TurfWars
         private void InitializeBattles()
         {
             initializationPending = false;
-            Trace("mod.init.save_loaded", detail: "version=0.0.36");
+            Trace("mod.init.save_loaded", detail: "version=0.0.37");
             try
             {
                 Bind();
@@ -565,6 +565,39 @@ namespace TurfWars
                 : "Não foi possível reunir pelo menos dois membros de cada gangue em pontos externos conectados.";
         }
 
+        internal static string MarkPosition(string kind)
+        {
+            string blocked = CheckHost();
+            if (blocked != null) return blocked;
+            var player = Player.Local;
+            if (player == null) return "Entre no jogo para marcar uma posição.";
+
+            var position = player.transform.position;
+            object nearest = null;
+            float nearestSquared = float.PositiveInfinity;
+            foreach (var territory in (IList)blocks.GetValue(null))
+            {
+                float distance = FlatDistanceSquared(position, (Vector3)corner.GetValue(territory));
+                if (distance >= nearestSquared) continue;
+                nearestSquared = distance;
+                nearest = territory;
+            }
+            if (nearest == null) return "Nenhum território foi carregado.";
+            string name = Convert.ToString(blockName.GetValue(nearest));
+            string marker = FormattableString.Invariant(
+                $"marker={kind} territory={name} distance_m={Mathf.Sqrt(nearestSquared):F1} x={position.x:F2} y={position.y:F2} z={position.z:F2}");
+            Trace("cheats.position.marked", detail: marker, inferBattle: false);
+            try
+            {
+                GUIUtility.systemCopyBuffer = marker;
+                return $"Copiado. Território mais próximo: {name}.";
+            }
+            catch (Exception ex)
+            {
+                mod.LoggerInstance.Warning("Não foi possível copiar a posição: " + ex.Message);
+                return $"Registrado no log. Território mais próximo: {name}.";
+            }
+        }
         private static string CheckHost()
         {
             if (!ready) return "O complemento não está disponível.";
@@ -671,7 +704,7 @@ namespace TurfWars
             {
                 waitingForPlayerLogged = true;
                 OpenTraceFile();
-                Trace("mod.init.waiting_for_save", detail: "version=0.0.36");
+                Trace("mod.init.waiting_for_save", detail: "version=0.0.37");
             }
 
             if (Player.Local == null) return;
