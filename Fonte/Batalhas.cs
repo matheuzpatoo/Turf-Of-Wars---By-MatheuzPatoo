@@ -17,7 +17,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.Police;
 using Random = UnityEngine.Random;
 
-[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Complemento de Batalhas", "0.0.35", "MatheuzPatoo")]
+[assembly: MelonInfo(typeof(TurfWars.Battles), "TurfWars - Complemento de Batalhas", "0.0.36", "MatheuzPatoo")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("FortifyYourBase.TurfWars")]
 
@@ -65,6 +65,10 @@ namespace TurfWars
             internal string LastState;
             internal float NextPositionLog;
             internal Combatant Target, PursuitTarget;
+            internal Vector3 CombatWaypoint, CombatProgressPosition;
+            internal float CombatProgressAt;
+            internal bool HasCombatWaypoint;
+            internal int CombatPass;
             internal bool AmmoSet;
             internal Vector3 SpawnPoint, Origin;
             internal Player PlayerTarget;
@@ -111,7 +115,7 @@ namespace TurfWars
         private void InitializeBattles()
         {
             initializationPending = false;
-            Trace("mod.init.save_loaded", detail: "version=0.0.35");
+            Trace("mod.init.save_loaded", detail: "version=0.0.36");
             try
             {
                 Bind();
@@ -667,7 +671,7 @@ namespace TurfWars
             {
                 waitingForPlayerLogged = true;
                 OpenTraceFile();
-                Trace("mod.init.waiting_for_save", detail: "version=0.0.35");
+                Trace("mod.init.waiting_for_save", detail: "version=0.0.36");
             }
 
             if (Player.Local == null) return;
@@ -952,7 +956,11 @@ namespace TurfWars
                 if (targets.Count == 0) continue;
                 unit.PoliceTarget = IntPtr.Zero;
                 var target = targets.OrderBy(x => FlatDistanceSquared(position, x.Body.transform.position)).First();
-                if (unit.PursuitTarget != target.Unit) unit.NextMove = 0;
+                if (unit.PursuitTarget != target.Unit)
+                {
+                    unit.NextMove = 0;
+                    unit.HasCombatWaypoint = false;
+                }
                 unit.PursuitTarget = target.Unit;
                 bool visible = ClearShot(position, target.Body.transform.position);
                 if (visible)
@@ -1799,6 +1807,7 @@ namespace TurfWars
                 KeepEquipped(unit);
                 unit.NextMove = 0;
                 unit.HasRetreatWaypoint = false;
+                unit.HasCombatWaypoint = false;
             }
         }
 
@@ -1827,20 +1836,53 @@ namespace TurfWars
 
         private static void PursueRival(Combatant unit, Vector3 from, Vector3 rival)
         {
-            // An obstacle or indoor target may make its exact point invalid. Try the
-            // closest reachable outdoor point before sending another path request.
-            if (FlatDistanceSquared(from, rival) < 2.25f || Move(unit, rival, false)) return;
-            Vector3 towardUs = from - rival;
-            towardUs.y = 0;
-            if (towardUs.sqrMagnitude < 0.01f) towardUs = Vector3.right;
-            towardUs.Normalize();
-            var lateral = Vector3.Cross(Vector3.up, towardUs);
-            foreach (float offset in new[] { 1.8f, 3.5f, 6f, 10f, 15f })
-                foreach (Vector3 direction in new[] { towardUs, lateral, -lateral })
-                    if (Move(unit, rival + direction * offset, false)) return;
+            Vector3? stalled = null;
+            if (unit.HasCombatWaypoint)
+            {
+                if (FlatDistanceSquared(from, unit.CombatProgressPosition) >= 0.36f)
+                {
+                    unit.CombatProgressAt = Time.time;
+                    unit.CombatProgressPosition = from;
+                }
+                if (FlatDistanceSquared(from, unit.CombatWaypoint) > 1.44f)
+                {
+                    if (Time.time - unit.CombatProgressAt < 2.5f) return;
+                    stalled = unit.CombatWaypoint;
+                    Trace("npc.pursuit.stalled", unit: unit, detail: $"waypoint={Point(unit.CombatWaypoint)}");
+                }
+                unit.HasCombatWaypoint = false;
+            }
+
+            Vector3 away = from - rival;
+            away.y = 0;
+            if (away.sqrMagnitude < 0.01f) away = Vector3.right;
+            away.Normalize();
+            bool close = FlatDistanceSquared(from, rival) < 16f;
+            var candidates = new List<Vector3>();
+            if (!close) candidates.Add(rival);
+            float side = (unit.Id + unit.CombatPass) % 2 == 0 ? 1f : -1f;
+            var angles = close ? new[] { 70f, -70f, 110f, -110f, 0f }
+                               : new[] { 0f, 45f, -45f, 90f, -90f, 135f, -135f, 180f };
+            foreach (float offset in close ? new[] { 4.5f, 7f } : new[] { 3f, 6f, 10f, 15f })
+                foreach (float angle in angles)
+                    candidates.Add(rival + Quaternion.Euler(0f, side * angle, 0f) * away * offset);
+
+            foreach (var candidate in candidates)
+            {
+                if (!NavMesh.SamplePosition(candidate, out var hit, 1.5f, NavMesh.AllAreas) ||
+                    FlatDistanceSquared(from, hit.position) < 4f ||
+                    (stalled.HasValue && FlatDistanceSquared(stalled.Value, hit.position) < 4f) ||
+                    !Move(unit, hit.position, false, out var resolved)) continue;
+                unit.CombatWaypoint = resolved;
+                unit.HasCombatWaypoint = true;
+                unit.CombatProgressPosition = from;
+                unit.CombatProgressAt = Time.time;
+                unit.CombatPass++;
+                Trace("npc.pursuit.waypoint", unit: unit, detail: $"close={close} position={Point(resolved)}");
+                return;
+            }
             Trace("npc.pursuit.blocked", unit: unit, detail: $"target_position={Point(rival)}");
         }
-
         private static bool RejectNativeRoute(Combatant unit, Vector3 destination)
         {
             if (Time.unscaledTime >= unit.NextBlockedLog)
